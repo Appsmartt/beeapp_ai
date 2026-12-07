@@ -1,3 +1,4 @@
+import { AppState, type NativeEventSubscription } from 'react-native';
 import {
   type RealtimeChannel,
 } from '@supabase/supabase-js';
@@ -49,6 +50,7 @@ type ChatSyncBroadcast = {
 
 let activeChannel: RealtimeChannel | null = null;
 let activeUserId: string | null = null;
+let foregroundSubscription: NativeEventSubscription | null = null;
 let startPromise: Promise<void> | null = null;
 let lastChatRealtimeRetryAt = 0;
 const CHAT_REALTIME_RETRY_COOLDOWN_MS = 15000;
@@ -720,9 +722,12 @@ async function handleChatBroadcast(
   await applyMessageCreatedBroadcast(event);
 }
 
-async function reconcileCachedChatsAfterSubscribe(): Promise<void> {
+async function reconcileCachedChatsAfterSubscribe(
+  channel: RealtimeChannel,
+  includeMessages = true,
+): Promise<void> {
   const session = await getValidAuthSession();
-  if (!session) return;
+  if (!session || activeChannel !== channel || activeUserId !== session.user.id) return;
 
   const credentials = getSessionCredentials(session);
   const { identities } = await getChatIdentities(credentials);
@@ -733,11 +738,12 @@ async function reconcileCachedChatsAfterSubscribe(): Promise<void> {
     ),
   ).map(async (identity) => {
     try {
-      const { conversations } = await getChatInbox(
+      const { conversations, pinned_conversations: pinned } = await getChatInbox(
         credentials, identity.id, { limit: 100 },
       );
-      for (const incoming of conversations) {
-        if (getActiveChatStoreIdentityId() !== identity.id) break;
+      const inbox = new Map([...conversations, ...pinned].map((item) => [item.id, item]));
+      for (const incoming of inbox.values()) {
+        if (activeChannel !== channel || getActiveChatStoreIdentityId() !== identity.id) break;
         const current = getChatConversations().find(
           (item) => item.id === incoming.id,
         );
@@ -748,7 +754,12 @@ async function reconcileCachedChatsAfterSubscribe(): Promise<void> {
           && Number.isFinite(currentTime)
           && Number.isFinite(incomingTime)
           && currentTime > incomingTime
-        ) continue;
+        ) {
+          if (incoming.is_archived !== undefined && current.is_archived !== incoming.is_archived) {
+            upsertChatConversation({ ...current, is_archived: incoming.is_archived });
+          }
+          continue;
+        }
 
         const cachedMessages = getChatMessages(incoming.id);
         upsertChatConversation({
@@ -760,7 +771,8 @@ async function reconcileCachedChatsAfterSubscribe(): Promise<void> {
           ) ? current.participants : incoming.participants,
         });
         if (
-          !cachedMessages.length
+          !includeMessages
+          || !cachedMessages.length
           || !incoming.last_message?.id
         ) continue;
 
@@ -774,8 +786,9 @@ async function reconcileCachedChatsAfterSubscribe(): Promise<void> {
             fetchChatMessages(credentials, incoming.id, { limit: 30 }),
             getChatParticipants(credentials, incoming.id),
           ]);
+          if (activeChannel !== channel || getActiveChatStoreIdentityId() !== identity.id) break;
           const byId = new Map(
-            cachedMessages.map((message) => [message.id, message]),
+            getChatMessages(incoming.id).map((message) => [message.id, message]),
           );
           page.messages.forEach((message) => {
             byId.set(message.id, message);
@@ -859,6 +872,16 @@ export async function startChatRealtime(): Promise<void> {
 
     const topic = `chat:user:${userId}`;
 
+    let inboxTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshInbox = () => {
+      if (activeChannel !== channel || inboxTimer !== undefined) return;
+      inboxTimer = setTimeout(() => {
+        inboxTimer = undefined;
+        if (activeChannel === channel) {
+          void reconcileCachedChatsAfterSubscribe(channel, false).catch(() => undefined);
+        }
+      }, 250);
+    };
     const channel = supabase
       .channel(
         topic,
@@ -874,16 +897,42 @@ export async function startChatRealtime(): Promise<void> {
           event: 'chat.sync',
         },
         (message) => {
-          void handleChatBroadcast(message.payload);
+          if (activeChannel !== channel) return;
+          const event = getBroadcastValue(message.payload);
+          if (event?.type === 'conversation.upsert' || event?.type === 'participant.upsert') {
+            refreshInbox();
+          }
+          void handleChatBroadcast(event);
         },
-      );
+      )
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: row }) => {
+        if (activeChannel !== channel) return;
+        void handleChatBroadcast({
+          type: 'message.created',
+          conversation_id: row.conversation_id,
+          message_id: row.id,
+        });
+      })
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'conversation_members', filter: `user_id=eq.${userId}`,
+      }, refreshInbox);
 
     activeChannel = channel;
+    let appState = AppState.currentState;
+    foregroundSubscription = AppState.addEventListener('change', (nextState) => {
+      const wasActive = appState === 'active';
+      appState = nextState;
+      if (wasActive || nextState !== 'active' || activeChannel !== channel) return;
+      const recover = channel.state === 'joined'
+        ? reconcileCachedChatsAfterSubscribe(channel)
+        : startChatRealtime();
+      void recover.catch(() => undefined);
+    });
     channel.subscribe((status) => {
         if (activeChannel !== channel) return;
         if (status === 'SUBSCRIBED') {
           setChatRealtimeStatus('connected');
-          void reconcileCachedChatsAfterSubscribe().catch(() => {
+          void reconcileCachedChatsAfterSubscribe(channel).catch(() => {
             // La conexión sigue activa aunque falle la recuperación.
           });
         }
@@ -909,6 +958,8 @@ export async function stopChatRealtime(): Promise<void> {
 
   activeChannel = null;
   activeUserId = null;
+  foregroundSubscription?.remove();
+  foregroundSubscription = null;
   stopChatMessageSnapshotSync();
   inFlightMessageIds.clear();
 

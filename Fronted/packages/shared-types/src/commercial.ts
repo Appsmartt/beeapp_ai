@@ -39,6 +39,7 @@ export type CommercialPaymentPolicy =
   | 'to_be_agreed';
 
 export type CommercialProfilePublicationStatus =
+  | 'draft'
   | 'published'
   | 'paused'
   | 'archived'
@@ -93,7 +94,7 @@ export interface SaveCommercialVerificationPayload {
   tax_id: string;
   business_address: string;
   review_note?: string | null;
-  declaration_accepted: true;
+  declaration_accepted: boolean;
   declaration_version: string;
 }
 
@@ -198,6 +199,9 @@ export interface CommercialPublicProfile {
   description: string;
   offer_type: CommercialOfferType;
   category: CommercialCategory | null;
+  category_ids?: string[];
+  category_item_ids?: string[];
+  category_item_names?: string[];
   custom_activity_text: string | null;
   country_code: string;
   city: string;
@@ -215,6 +219,9 @@ export interface CommercialPublicProfile {
     | null;
   delivery_currency_code: 'COP' | null;
   is_verified: boolean;
+  is_available?: boolean;
+  is_open_now?: boolean;
+  hours?: CommercialProfileHour[];
   timezone: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -225,13 +232,15 @@ export interface CommercialOwnedProfile {
   owner_id: string;
   offer_type: CommercialOfferType;
   category_id: string | null;
-category_ids: string[];
-categories: Array<{
-commercial_profile_id: string;
-commercial_category_id: string;
-sort_order: number;
-category?: CommercialCategory | null;
-}>;
+  category_ids: string[];
+  category_item_ids?: string[];
+  category_item_names?: string[];
+  categories: Array<{
+    commercial_profile_id: string;
+    commercial_category_id: string;
+    sort_order: number;
+    category?: CommercialCategory | null;
+  }>;
   custom_activity_text: string | null;
   display_name: string;
   description: string;
@@ -272,6 +281,12 @@ category?: CommercialCategory | null;
   modalities: CommercialProfileModalityRecord[];
   hours: CommercialProfileHour[];
   social_links: CommercialProfileSocialLink[];
+  /** Si la IA responde automáticamente chats de clientes de este negocio. */
+  ai_auto_reply_enabled?: boolean;
+  /** Instrucciones privadas del dueño para las respuestas automáticas del negocio. */
+  ai_auto_reply_prompt?: string;
+  /** Si el plan o permiso del dueño habilita IA automática en chats de negocios. */
+  can_use_ai_auto_reply?: boolean;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -296,10 +311,16 @@ export interface CommercialPublicOffer {
   commercial_profile_id: string;
   catalog_id: string;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_name?: string | null;
+  category_item_id?: string | null;
+  category_item_name?: string | null;
   title: string;
   description: string | null;
   pricing_strategy: CommercialPricingStrategy;
   base_price_amount: number | null;
+  original_price_amount?: number | null;
+  discount_percent?: number | null;
   currency_code: 'COP';
   modalities: CommercialModality[];
   duration_minutes: number | null;
@@ -315,10 +336,16 @@ export interface CommercialOwnedOffer {
   commercial_profile_id: string;
   catalog_id: string;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_name?: string | null;
+  category_item_id?: string | null;
+  category_item_name?: string | null;
   title: string;
   description: string | null;
   pricing_strategy: CommercialPricingStrategy;
   base_price_amount: number | null;
+  original_price_amount?: number | null;
+  discount_percent?: number | null;
   currency_code: 'COP';
   is_available: boolean;
   sort_order: number;
@@ -375,6 +402,8 @@ export interface PublicCommercialOffersQuery {
 export interface PublicCommercialProductFeedQuery {
   search?: string;
   seed?: string;
+  offer_type?: CommercialOfferType;
+  modality?: CommercialModality;
   limit?: number;
   offset?: number;
 }
@@ -469,7 +498,8 @@ export interface GetOwnedCommercialOfferResponse {
 export interface CreateCommercialProfilePayload {
   offer_type: CommercialOfferType;
   category_ids?: string[];
-new_category_names?: string[];
+  category_item_ids?: string[];
+  new_category_names?: string[];
   custom_activity_text?: string | null;
   display_name: string;
   description: string;
@@ -493,6 +523,7 @@ new_category_names?: string[];
 export interface UpdateCommercialProfilePayload {
   offer_type?: CommercialOfferType;
   category_ids?: string[];
+  category_item_ids?: string[];
   custom_activity_text?: string | null;
   display_name?: string;
   description?: string;
@@ -519,6 +550,8 @@ export interface UpdateCommercialProfilePayload {
   modalities?: CommercialModality[];
   hours?: CommercialProfileHour[];
   social_links?: CommercialProfileSocialLink[];
+  ai_auto_reply_enabled?: boolean;
+  ai_auto_reply_prompt?: string;
 }
 
 export interface CreateCommercialProfileResponse {
@@ -538,6 +571,30 @@ export interface UpdateCommercialProfilePublicationPayload {
 export interface UpdateCommercialProfilePublicationResponse {
   profile: CommercialOwnedProfile;
 }
+
+/** Uso del negocio que decide si se puede eliminar. */
+export interface CommercialProfileDeletionStatus {
+  can_delete: boolean;
+  /** Compras y solicitudes realizadas al negocio. */
+  orders: number;
+  /** Chats del negocio con al menos un mensaje o llamada. */
+  chats: number;
+}
+
+export type GetCommercialProfileDeletionStatusResponse =
+  CommercialProfileDeletionStatus;
+
+/** Uso del producto o servicio que decide si se puede eliminar. */
+export interface CommercialOfferDeletionStatus {
+  can_delete: boolean;
+  /** Compras, ventas o solicitudes donde aparece este producto o servicio. */
+  orders: number;
+  /** Chats donde se ha compartido o usado este producto o servicio. */
+  chats: number;
+}
+
+export type GetCommercialOfferDeletionStatusResponse =
+  CommercialOfferDeletionStatus;
 
 export interface CreateCommercialCatalogPayload {
   name: string;
@@ -565,12 +622,16 @@ export interface CommercialCatalogMutationResponse {
 }
 
 export interface CreateCommercialOfferPayload {
-  catalog_id: string;
+  catalog_id?: string | null;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_item_id?: string | null;
   title: string;
   description?: string | null;
   pricing_strategy?: CommercialPricingStrategy;
   base_price_amount?: number | null;
+  original_price_amount?: number | null;
+  discount_percent?: number | null;
   currency_code?: 'COP';
   is_available?: boolean;
   sort_order?: number;
@@ -585,10 +646,14 @@ export interface CreateCommercialOfferPayload {
 
 export interface UpdateCommercialOfferPayload {
   catalog_id?: string;
+  category_id?: string | null;
+  category_item_id?: string | null;
   title?: string;
   description?: string | null;
   pricing_strategy?: CommercialPricingStrategy;
   base_price_amount?: number | null;
+  original_price_amount?: number | null;
+  discount_percent?: number | null;
   currency_code?: 'COP';
   is_available?: boolean;
   sort_order?: number;
@@ -1042,6 +1107,9 @@ export interface CommercialRequestPermissions {
   can_review_payment_proof: boolean;
   can_create_reservation_hold: boolean;
   can_complete: boolean;
+  can_confirm_payment?: boolean;
+  can_mark_order_unpaid?: boolean;
+  payment_confirmation_available_at?: string | null;
   can_open_dispute: boolean;
   can_open_chat: boolean;
 }
@@ -1345,4 +1413,42 @@ export interface ReplaceCommercialPaymentProofResponse {
   payment_proof_id: string;
   replaced_payment_proof_id: string;
   status: 'submitted';
+}
+
+export type BusinessSalesMetricsGrain = 'day' | 'week' | 'month';
+
+export interface BusinessSalesMetricsPeriod {
+  grain: BusinessSalesMetricsGrain;
+  anchor: string;
+  start: string;
+  end: string;
+  timezone: string;
+  label: string;
+}
+
+export interface BusinessSalesMetricsTotals {
+  sales_count: number;
+  amount: number;
+  currency_code: string;
+}
+
+export interface BusinessSalesMetricsBucket {
+  date: string;
+  sales_count: number;
+  amount: number;
+}
+
+export interface BusinessSalesMetricsOffer {
+  id: string | null;
+  title: string;
+  offer_kind: string;
+  units: number;
+  amount: number;
+}
+
+export interface BusinessSalesMetrics {
+  period: BusinessSalesMetricsPeriod;
+  totals: BusinessSalesMetricsTotals;
+  buckets: BusinessSalesMetricsBucket[];
+  top_offers: BusinessSalesMetricsOffer[];
 }

@@ -5,12 +5,14 @@
   "main": "index.js",
   "scripts": {
     "start": "expo start --dev-client",
+    "dev:phone": "node scripts/dev-phone.js",
+    "android:install-dev": "node scripts/install-android-debug-apk.js",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "type-check": "tsc --noEmit",
     "build:apk": "node scripts/build-android-release-apk.js",
-    "build:apk:dev": "cd android && gradlew.bat assembleDebug",
+    "build:apk:dev": "node scripts/build-android-debug-apk.js",
     "postinstall": "node scripts/patch-expo-router.js"
   },
   "dependencies": {
@@ -64,6 +66,7 @@
     "react-native-screens": "3.31.1",
     "react-native-svg": "15.2.0",
     "react-native-web": "~0.19.10",
+    "react-native-webview": "13.8.6",
     "text-encoding": "^0.7.0"
   },
   "devDependencies": {

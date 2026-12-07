@@ -17,6 +17,7 @@ import {
   ChevronDown,
   ImagePlus,
   Save,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import {
@@ -43,6 +44,7 @@ import type {
 } from '@beeapp/shared-types';
 
 import CommercialLogoAvatar from '../../../../../src/components/buddyservices/CommercialLogoAvatar';
+import CommercialCategorySelectSection from '../../../../../src/components/buddyservices/CommercialCategorySelectSection';
 import CommercialSocialLinksEditor, {
   findInvalidCommercialSocialLink,
   normalizeCommercialSocialLinks,
@@ -58,6 +60,12 @@ import {
 import {
   toCommercialUiError,
 } from '../../../../../src/features/buddyservices/commercialErrors';
+import {
+  buddyServicesMyBusinessesRoute,
+} from '../../../../../src/features/buddyservices/commercialRoutes';
+import {
+  useDeleteOwnedBusiness,
+} from '../../../../../src/features/buddyservices/useDeleteOwnedBusiness';
 import {
   loadOwnedCommercialProfile,
   loadPublicCommercialCategories,
@@ -179,10 +187,10 @@ export default function BuddyServicesManageProfileScreen() {
     CommercialProfileSocialLink[]
   >([]);
   const [categoryIds, setCategoryIds] = useState<string[]>([]);
+  const [categoryItemIds, setCategoryItemIds] = useState<string[]>([]);
   const [categoryDetailsById, setCategoryDetailsById] = useState<
     Record<string, CommercialCategory>
   >({});
-  const [categorySearchQuery, setCategorySearchQuery] = useState('');
   const latestCategorySearchRequestRef = useRef(0);
   const [categories, setCategories] = useState<CommercialCategory[]>([]);
   const [isCategoriesLoading, setIsCategoriesLoading] = useState(false);
@@ -248,6 +256,7 @@ export default function BuddyServicesManageProfileScreen() {
     setIsEmailPublic(nextProfile.is_email_public);
     setSocialLinks(nextProfile.social_links || []);
     setCategoryIds(nextProfile.category_ids ?? []);
+    setCategoryItemIds(nextProfile.category_item_ids ?? []);
     setCategoryDetailsById((currentCategoriesById) => {
       const nextCategoriesById = {
         ...currentCategoriesById,
@@ -271,11 +280,6 @@ export default function BuddyServicesManageProfileScreen() {
     setFieldErrors({});
     setCategoryLimitNotice(null);
   }, []);
-
-  const normalizedCategorySearchQuery = useMemo(
-    () => categorySearchQuery.trim().toLocaleLowerCase('es-CO'),
-    [categorySearchQuery],
-  );
 
   const selectedCategories = useMemo(
     () => categoryIds.map((categoryId) => (
@@ -313,39 +317,43 @@ export default function BuddyServicesManageProfileScreen() {
     });
   }, [categories, categoryIds]);
 
-  const recommendedCategories = useMemo(
-    () => categories.filter((category) => (
-      !categoryIds.includes(category.id)
-      && category.name.toLocaleLowerCase('es-CO').includes(
-        normalizedCategorySearchQuery,
-      )
-    )).slice(0, 5),
-    [
-      categories,
-      categoryIds,
-      normalizedCategorySearchQuery,
-    ],
+  const parentCategories = useMemo(
+    () => categories.filter((category) => !category.parent_id),
+    [categories],
+  );
+
+  const itemsByParentId = useMemo(() => {
+    const map = new Map<string, CommercialCategory[]>();
+    categories.forEach((category) => {
+      if (!category.parent_id) return;
+      const list = map.get(category.parent_id) ?? [];
+      list.push(category);
+      map.set(category.parent_id, list);
+    });
+    return map;
+  }, [categories]);
+
+  const selectedParentCategoriesWithItems = useMemo(
+    () => selectedCategories
+      .map((category) => ({
+        category,
+        items: itemsByParentId.get(category.id) ?? [],
+      }))
+      .filter((entry) => entry.items.length > 0),
+    [selectedCategories, itemsByParentId],
   );
 
   useEffect(() => {
-    const search = normalizedCategorySearchQuery;
     const requestId = latestCategorySearchRequestRef.current + 1;
     latestCategorySearchRequestRef.current = requestId;
-
-    if (search.length === 1) {
-      setCategoriesError(null);
-      setIsCategoriesLoading(false);
-      return undefined;
-    }
 
     setIsCategoriesLoading(true);
     setCategoriesError(null);
 
     const loadCategories = () => {
       void loadPublicCommercialCategories({
-        offer_type: offerType,
-        ...(search.length >= 2 ? { search } : {}),
-        limit: 5,
+        ...(offerType === 'mixed' ? {} : { offer_type: offerType }),
+        limit: 500,
       }).then((response) => {
         if (latestCategorySearchRequestRef.current !== requestId) {
           return;
@@ -378,20 +386,11 @@ export default function BuddyServicesManageProfileScreen() {
       });
     };
 
-    if (search.length >= 2) {
-      const timeoutId = setTimeout(loadCategories, 250);
-
-      return () => {
-        clearTimeout(timeoutId);
-      };
-    }
-
     loadCategories();
 
     return undefined;
   }, [
     latestCategorySearchRequestRef,
-    normalizedCategorySearchQuery,
     offerType,
   ]);
 
@@ -462,8 +461,12 @@ export default function BuddyServicesManageProfileScreen() {
 
   const toggleCategory = useCallback((categoryId: string) => {
     if (categoryIds.includes(categoryId)) {
+      const childIds = new Set((itemsByParentId.get(categoryId) ?? []).map((item) => item.id));
       setCategoryIds((currentCategoryIds) => (
         currentCategoryIds.filter((value) => value !== categoryId)
+      ));
+      setCategoryItemIds((currentItemIds) => (
+        currentItemIds.filter((value) => !childIds.has(value))
       ));
       setErrorMessage(null);
       return;
@@ -497,8 +500,26 @@ export default function BuddyServicesManageProfileScreen() {
     categories,
     categoryIds,
     clearFieldError,
+    itemsByParentId,
     showCategoryLimitNotice,
   ]);
+
+  const toggleCategoryItem = useCallback((itemId: string) => {
+    setCategoryItemIds((current) => (
+      current.includes(itemId)
+        ? current.filter((value) => value !== itemId)
+        : [...current, itemId]
+    ));
+    clearFieldError('categories');
+    setErrorMessage(null);
+  }, [clearFieldError]);
+
+  const deleteFlow = useDeleteOwnedBusiness({
+    onDeleted: () => {
+      router.replace(buddyServicesMyBusinessesRoute() as any);
+    },
+  });
+  const checkDeleteStatus = deleteFlow.checkStatus;
 
   const loadProfile = useCallback(async () => {
     if (!businessId) {
@@ -518,6 +539,7 @@ export default function BuddyServicesManageProfileScreen() {
       );
 
       applyProfile(response.profile);
+      void checkDeleteStatus(response.profile.id);
     } catch (error) {
       const uiError = toCommercialUiError(error);
 
@@ -529,6 +551,7 @@ export default function BuddyServicesManageProfileScreen() {
   }, [
     applyProfile,
     businessId,
+    checkDeleteStatus,
   ]);
 
   useEffect(() => {
@@ -575,6 +598,13 @@ export default function BuddyServicesManageProfileScreen() {
     if (categoryIds.length === 0) {
       nextFieldErrors.categories = (
         'Selecciona al menos una categoría.'
+      );
+    } else if (
+      selectedParentCategoriesWithItems.length > 0
+      && categoryItemIds.length === 0
+    ) {
+      nextFieldErrors.categories = (
+        'Selecciona al menos un ítem dentro de las categorías elegidas.'
       );
     }
 
@@ -645,6 +675,7 @@ export default function BuddyServicesManageProfileScreen() {
         {
           offer_type: offerType,
           category_ids: categoryIds,
+          category_item_ids: categoryItemIds,
           display_name: normalizedDisplayName,
           description: normalizedDescription,
           country_code: countryCode.trim().toUpperCase(),
@@ -682,6 +713,7 @@ export default function BuddyServicesManageProfileScreen() {
     address,
     applyProfile,
     categoryIds,
+    categoryItemIds,
     city,
     countryCode,
     description,
@@ -699,6 +731,7 @@ export default function BuddyServicesManageProfileScreen() {
     profile,
     publicEmail,
     router,
+    selectedParentCategoriesWithItems,
     socialLinks,
   ]);
 
@@ -1583,234 +1616,27 @@ export default function BuddyServicesManageProfileScreen() {
             onChange={setSocialLinks}
           />
 
-          <Text
-            style={{
-              color: '#261743',
-              fontSize: 15,
-              fontWeight: '800',
-              marginTop: 24,
-            }}
-          >
-            Categorías o actividad
-          </Text>
-
-          {categoryIds.length > 0 ? (
-            <View
-              style={{
-                marginTop: 10,
-              }}
-            >
-              <Text
-                style={{
-                  color: '#786593',
-                  fontSize: 12,
-                  fontWeight: '700',
-                  marginBottom: 8,
-                }}
-              >
-                {`Categorías seleccionadas (${categoryIds.length}/5)`}
-              </Text>
-
-              <View
-                style={{
-                  flexDirection: 'row',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                }}
-              >
-                {selectedCategories.map((category) => (
-                  <TouchableOpacity
-                    accessibilityLabel={`Quitar categoría ${category.name}`}
-                    accessibilityRole="button"
-                    activeOpacity={0.82}
-                    disabled={isSaving}
-                    key={category.id}
-                    onPress={() => toggleCategory(category.id)}
-                    style={{
-                      alignItems: 'center',
-                      backgroundColor: '#EBDCFD',
-                      borderColor: '#7427D5',
-                      borderRadius: 99,
-                      borderWidth: 1,
-                      flexDirection: 'row',
-                      opacity: isSaving ? 0.55 : 1,
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                    }}
-                  >
-                    <Check
-                      color="#54209E"
-                      size={14}
-                    />
-
-                    <Text
-                      style={{
-                        color: '#54209E',
-                        fontSize: 12,
-                        fontWeight: '700',
-                        marginLeft: 5,
-                      }}
-                    >
-                      {category.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          ) : null}
-
-          <TextInput
-            accessibilityLabel="Buscar categoría"
-            editable={!isSaving}
-            onChangeText={setCategorySearchQuery}
-            placeholder="Busca una categoría"
-            placeholderTextColor="#A692B7"
-            style={{
-              backgroundColor: '#FFFFFF',
-              borderColor: fieldErrors.categories
-                ? '#E5484D'
-                : '#DCCBEE',
-              borderRadius: 13,
-              borderWidth: fieldErrors.categories ? 2 : 1,
-              color: '#261743',
-              fontSize: 14,
-              marginTop: 12,
-              minHeight: 48,
-              paddingHorizontal: 13,
-            }}
-            value={categorySearchQuery}
+          <CommercialCategorySelectSection
+            disabled={isSaving}
+            isLoading={isCategoriesLoading}
+            loadError={categoriesError}
+            fieldError={fieldErrors.categories}
+            limitNotice={categoryLimitNotice}
+            parentCategories={parentCategories}
+            selectedCategories={selectedCategories}
+            categoryIds={categoryIds}
+            categoryItemIds={categoryItemIds}
+            itemsByParentId={itemsByParentId}
+            selectedParentCategoriesWithItems={selectedParentCategoriesWithItems}
+            onToggleCategory={toggleCategory}
+            onToggleCategoryItem={toggleCategoryItem}
           />
-
-          {fieldErrors.categories ? (
-            <Text style={styles.fieldErrorText}>
-              {fieldErrors.categories}
-            </Text>
-          ) : null}
-
-          {categoryLimitNotice ? (
-            <View style={styles.categoryLimitNotice}>
-              <Text style={styles.categoryLimitNoticeText}>
-                {categoryLimitNotice}
-              </Text>
-            </View>
-          ) : null}
-
-          {isCategoriesLoading ? (
-            <View
-              style={{
-                alignItems: 'center',
-                flexDirection: 'row',
-                marginTop: 11,
-              }}
-            >
-              <ActivityIndicator
-                color="#7427D5"
-                size="small"
-              />
-
-              <Text
-                style={{
-                  color: '#786593',
-                  fontSize: 13,
-                  marginLeft: 8,
-                }}
-              >
-                Cargando categorías…
-              </Text>
-            </View>
-          ) : categoriesError ? (
-            <Text
-              style={{
-                color: '#B42318',
-                fontSize: 13,
-                lineHeight: 19,
-                marginTop: 10,
-              }}
-            >
-              {categoriesError}
-            </Text>
-          ) : (
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                gap: 8,
-                marginTop: 10,
-              }}
-            >
-              {recommendedCategories.map((category) => (
-                <TouchableOpacity
-                  accessibilityLabel={`Agregar categoría ${category.name}`}
-                  accessibilityRole="button"
-                  activeOpacity={0.82}
-                  disabled={isSaving || categoryIds.length >= 5}
-                  key={category.id}
-                  onPress={() => toggleCategory(category.id)}
-                  style={{
-                    alignItems: 'center',
-                    backgroundColor: '#FFFFFF',
-                    borderColor: '#DCCBEE',
-                    borderRadius: 99,
-                    borderWidth: 1,
-                    flexDirection: 'row',
-                    opacity: (
-                      isSaving || categoryIds.length >= 5
-                        ? 0.55
-                        : 1
-                    ),
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: '#4E3B68',
-                      fontSize: 12,
-                      fontWeight: '700',
-                    }}
-                  >
-                    {category.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-
-          {recommendedCategories.length === 0
-          && normalizedCategorySearchQuery.length >= 2
-          && !isCategoriesLoading ? (
-            <Text
-              style={{
-                color: '#786593',
-                fontSize: 12,
-                lineHeight: 18,
-                marginTop: 10,
-              }}
-            >
-              No encontramos categorías con esa búsqueda.
-            </Text>
-          ) : null}
-
-          <Text
-            style={{
-              color: '#786593',
-              fontSize: 12,
-              lineHeight: 18,
-              marginTop: 6,
-            }}
-          >
-            {normalizedCategorySearchQuery.length === 0
-              ? 'Elige una sugerencia o escribe al menos 2 letras para buscar.'
-              : normalizedCategorySearchQuery.length === 1
-                ? 'Escribe una letra más para buscar categorías.'
-                : 'Puedes agregar o quitar categorías existentes.'}
-          </Text>
 
           <TouchableOpacity
             accessibilityLabel="Guardar perfil comercial"
             accessibilityRole="button"
             activeOpacity={0.82}
-            disabled={isSaving}
+            disabled={isSaving || deleteFlow.deleting}
             onPress={() => {
               void save();
             }}
@@ -1822,7 +1648,7 @@ export default function BuddyServicesManageProfileScreen() {
               justifyContent: 'center',
               marginTop: 28,
               minHeight: 52,
-              opacity: isSaving ? 0.65 : 1,
+              opacity: isSaving || deleteFlow.deleting ? 0.65 : 1,
               paddingHorizontal: 18,
             }}
           >
@@ -1844,6 +1670,119 @@ export default function BuddyServicesManageProfileScreen() {
                 : 'Guardar perfil'}
             </Text>
           </TouchableOpacity>
+
+          <View
+            style={{
+              backgroundColor:
+                deleteFlow.state === 'blocked' ? '#F8FAFC' : '#FEF2F2',
+              borderColor:
+                deleteFlow.state === 'blocked' ? '#E2E8F0' : '#FECACA',
+              borderRadius: 16,
+              borderWidth: 1,
+              marginTop: 26,
+              padding: 16,
+            }}
+          >
+            <Text
+              style={{
+                color:
+                  deleteFlow.state === 'blocked' ? '#475569' : '#991B1B',
+                fontSize: 13,
+                fontWeight: '800',
+                letterSpacing: 0.3,
+                textTransform: 'uppercase',
+              }}
+            >
+              Zona de peligro
+            </Text>
+
+            <Text
+              style={{
+                color:
+                  deleteFlow.state === 'blocked' ? '#64748B' : '#7F1D1D',
+                fontSize: 13,
+                lineHeight: 19,
+                marginTop: 6,
+              }}
+            >
+              {deleteFlow.state === 'blocked'
+                ? `${deleteFlow.description} Los negocios con actividad previa no se pueden borrar para conservar el historial de clientes.`
+                : 'Puedes eliminar este negocio de forma permanente mientras no tenga ningún chat activo ni compras o solicitudes registradas.'}
+            </Text>
+
+            <TouchableOpacity
+              accessibilityLabel={`Eliminar ${profile.display_name}`}
+              accessibilityRole="button"
+              accessibilityState={{
+                disabled:
+                  isSaving
+                  || deleteFlow.deleting
+                  || deleteFlow.state === 'checking'
+                  || deleteFlow.state === 'blocked',
+              }}
+              activeOpacity={0.82}
+              disabled={
+                isSaving
+                || deleteFlow.deleting
+                || deleteFlow.state === 'checking'
+              }
+              onPress={() => {
+                void deleteFlow.requestDelete(profile);
+              }}
+              style={{
+                alignItems: 'center',
+                backgroundColor:
+                  deleteFlow.state === 'blocked' ? '#E2E8F0' : '#FFFFFF',
+                borderColor:
+                  deleteFlow.state === 'blocked' ? '#CBD5E1' : '#FCA5A5',
+                borderRadius: 13,
+                borderWidth: 1,
+                flexDirection: 'row',
+                justifyContent: 'center',
+                marginTop: 14,
+                minHeight: 46,
+                opacity:
+                  isSaving
+                  || deleteFlow.deleting
+                  || deleteFlow.state === 'checking'
+                    ? 0.65
+                    : 1,
+                paddingHorizontal: 16,
+              }}
+            >
+              {deleteFlow.deleting || deleteFlow.state === 'checking' ? (
+                <ActivityIndicator
+                  color={
+                    deleteFlow.state === 'blocked' ? '#64748B' : '#DC2626'
+                  }
+                  size="small"
+                />
+              ) : (
+                <Trash2
+                  color={
+                    deleteFlow.state === 'blocked' ? '#64748B' : '#DC2626'
+                  }
+                  size={18}
+                />
+              )}
+
+              <Text
+                style={{
+                  color:
+                    deleteFlow.state === 'blocked' ? '#64748B' : '#DC2626',
+                  fontSize: 14,
+                  fontWeight: '800',
+                  marginLeft: 8,
+                }}
+              >
+                {deleteFlow.deleting
+                  ? 'Eliminando negocio…'
+                  : deleteFlow.state === 'checking'
+                    ? 'Verificando actividad…'
+                    : 'Eliminar negocio'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </ScrollView>
 
         <Modal

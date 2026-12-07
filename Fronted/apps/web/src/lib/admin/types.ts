@@ -2,7 +2,11 @@
 
 export type UserStatus = 'activo' | 'inactivo' | 'suspendido' | 'pendiente' | 'bloqueado';
 
-export type PlanId = 'free' | 'plus' | 'pro' | 'enterprise';
+export type PlanId = 'free' | 'plus' | 'services_free' | 'pro' | 'enterprise';
+
+export type PlanCategory = 'personal' | 'commercial' | 'enterprise';
+
+export type PlanBillingMode = 'free' | 'standard' | 'custom_quote';
 
 export type NetworkVisibility = 'publico' | 'privado' | 'solo_equipo';
 
@@ -22,6 +26,7 @@ export interface UsageMetrics {
 export interface Integration {
   id: string;
   nombre: string;
+  correo?: string;
   conectado: boolean;
   fechaConexion?: string;
 }
@@ -34,7 +39,7 @@ export interface OnboardingInfo {
   fechaFinalizacion?: string;
 }
 
-export type VerificationStatus = 'verificado' | 'pendiente' | 'no_solicitado';
+export type VerificationStatus = 'verificado' | 'en_revision' | 'pendiente' | 'rechazado' | 'no_solicitado';
 
 export interface AdminUser {
   id: string;
@@ -99,6 +104,53 @@ export interface PlanLimits {
   ofertasPerfil: number;
 }
 
+export interface PlanEntitlements {
+  contacts: number | null;
+  groups: number | null;
+  groupMembers: number | null;
+  callMinutes: number | null;
+  mailAccounts: number | null;
+  calendars: number | null;
+  filesGb: number | null;
+  mailStorageGb: number | null;
+  catalogOffers: number | null;
+  aiCredits: number | null;
+  signatures: number | null;
+  documentJobs: number | null;
+  transcriptionMinutes: number | null;
+  aiLevel: string;
+  transcription: boolean;
+  smartSummaries: boolean;
+  documentProcessing: boolean;
+  canStartCalls: boolean;
+  chatAutoReplyPersonal: boolean;
+  chatAutoReplyBusiness: boolean;
+  automations: string;
+  storageAddon: boolean | string;
+  extraAiCredits: boolean | string;
+  promotedSpaces: boolean | string;
+  commercialStats: boolean;
+  advancedClientManagement: boolean;
+  advancedCommercialTools: boolean;
+  promotionTools: boolean;
+  advancedProductivity: boolean;
+  greaterCustomization: boolean;
+  teamManagement: boolean;
+  centralizedAdmin: boolean;
+  sla: boolean;
+}
+
+export type AdminChatAiOverrideMode = 'inherit' | 'allow' | 'block';
+
+export interface AdminUserChatAutoReply {
+  effectivePersonal: boolean;
+  effectiveBusiness: boolean;
+  planPersonal: boolean;
+  planBusiness: boolean;
+  overridePersonal: AdminChatAiOverrideMode;
+  overrideBusiness: AdminChatAiOverrideMode;
+}
+
 export type PlanFeatureKey =
   | 'sinPublicidad'
   | 'copiasNube'
@@ -111,6 +163,10 @@ export type PlanFeatureKey =
 export interface Plan {
   id: PlanId;
   nombre: string;
+  category: PlanCategory;
+  billingMode: PlanBillingMode;
+  isDefaultFree: boolean;
+  isActive: boolean;
   precioMensual: number;
   precioAnual: number;
   descripcion: string;
@@ -119,6 +175,8 @@ export interface Plan {
   color: string;
   limites: PlanLimits;
   funciones: Record<PlanFeatureKey, boolean>;
+  entitlements: PlanEntitlements;
+  purchasable: boolean;
 }
 
 export interface Transaction {

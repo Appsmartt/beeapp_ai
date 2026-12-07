@@ -3,10 +3,9 @@ import {
   useEffect,
   useMemo,
   useState,
-} from 'react';
+  } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,12 +13,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { appAlert } from '../../../../src/components/feedback/appAlert';
 import {
   ArrowLeft,
   BadgeCheck,
   CalendarClock,
-  ChevronRight,
-  ClipboardList,
   Mail,
   MapPin,
   MessageCircle,
@@ -32,11 +30,19 @@ import {
   useRouter,
 } from 'expo-router';
 
+import {
+  LIST_CACHE_TTL,
+  publicCommercialOffersCacheKey,
+  publicCommercialProfileCacheKey,
+} from '@beeapp/api-client';
 import type {
-  CommercialCatalog,
   CommercialPublicOffer,
   CommercialPublicProfile,
+  GetPublicCommercialOffersResponse,
+  GetPublicCommercialProfileResponse,
 } from '@beeapp/shared-types';
+
+import { paintCachedValue } from '../../../../src/hooks/useCachedResource';
 
 import ScreenSafeArea from '../../../../src/components/layout/ScreenSafeArea';
 import CommercialOfferCard from '../../../../src/components/buddyservices/CommercialOfferCard';
@@ -46,11 +52,9 @@ import {
 } from '../../../../src/features/buddyservices/commercialErrors';
 import {
   buddyServicesCartRoute,
-  buddyServicesPublicCatalogRoute,
   buddyServicesPublicOfferRoute,
 } from '../../../../src/features/buddyservices/commercialRoutes';
 import {
-  loadPublicCommercialCatalogs,
   loadPublicCommercialOffers,
   loadPublicCommercialProfile,
 } from '../../../../src/services/commercialService';
@@ -73,7 +77,6 @@ import {
 type ProfileTab =
   | 'products'
   | 'services'
-  | 'catalogs'
   | 'information';
 
 function normalizeParam(
@@ -143,64 +146,6 @@ function ProfileLogo({
   );
 }
 
-function CatalogList({
-  catalogs,
-  onPressCatalog,
-}: {
-  catalogs: CommercialCatalog[];
-  onPressCatalog: (catalog: CommercialCatalog) => void;
-}) {
-  if (catalogs.length === 0) {
-    return (
-      <Text style={styles.tabEmptyText}>
-        Este negocio aún no tiene catálogos publicados.
-      </Text>
-    );
-  }
-
-  return (
-    <View style={styles.catalogList}>
-      {catalogs.map((catalog) => (
-        <TouchableOpacity
-          key={catalog.id}
-          accessibilityLabel={`Ver catálogo ${catalog.name}`}
-          accessibilityRole="button"
-          activeOpacity={0.8}
-          onPress={() => onPressCatalog(catalog)}
-          style={styles.catalogCard}
-        >
-          <View style={styles.catalogIcon}>
-            <ClipboardList
-              color="#7B2DD9"
-              size={19}
-            />
-          </View>
-
-          <View style={styles.catalogContent}>
-            <Text style={styles.catalogName}>
-              {catalog.name}
-            </Text>
-
-            {catalog.description ? (
-              <Text
-                numberOfLines={2}
-                style={styles.catalogDescription}
-              >
-                {catalog.description}
-              </Text>
-            ) : null}
-          </View>
-
-          <ChevronRight
-            color="#8A72B2"
-            size={20}
-          />
-        </TouchableOpacity>
-      ))}
-    </View>
-  );
-}
-
 export default function BuddyServicesPublicProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -215,9 +160,6 @@ export default function BuddyServicesPublicProfileScreen() {
   const [profile, setProfile] = useState<
     CommercialPublicProfile | null
   >(null);
-  const [catalogs, setCatalogs] = useState<
-    CommercialCatalog[]
-  >([]);
   const [offers, setOffers] = useState<
     CommercialPublicOffer[]
   >([]);
@@ -244,6 +186,22 @@ export default function BuddyServicesPublicProfileScreen() {
   const services = useMemo(() => (
     offers.filter((offer) => offer.offer_kind === 'service')
   ), [offers]);
+  const showsProducts = !profile || profile.offer_type !== 'services';
+  const showsServices = !profile || profile.offer_type !== 'products';
+
+  useEffect(() => {
+    if (!profile) {
+      return;
+    }
+
+    if (activeTab === 'products' && profile.offer_type === 'services') {
+      setActiveTab('services');
+    }
+
+    if (activeTab === 'services' && profile.offer_type === 'products') {
+      setActiveTab('products');
+    }
+  }, [activeTab, profile]);
 
   const cartItemCount = useMemo(() => (
     cart?.commercialProfileId === profileId
@@ -309,25 +267,43 @@ export default function BuddyServicesPublicProfileScreen() {
       return;
     }
 
-    setLoading(true);
     setError(null);
+
+    const offerQuery = {
+      limit: 20,
+      offset: 0,
+    };
+    const [paintedProfile, paintedOffers] = await Promise.all([
+      paintCachedValue<GetPublicCommercialProfileResponse>(
+        publicCommercialProfileCacheKey(profileId),
+        LIST_CACHE_TTL.stable,
+        (cached) => {
+          setProfile(cached.profile);
+        },
+      ),
+      paintCachedValue<GetPublicCommercialOffersResponse>(
+        publicCommercialOffersCacheKey(profileId, offerQuery),
+        LIST_CACHE_TTL.standard,
+        (cached) => {
+          setOffers(cached.offers);
+        },
+      ),
+    ]);
+
+    if (!paintedProfile || !paintedOffers) {
+      setLoading(true);
+    }
 
     try {
       const [
         profileResponse,
-        catalogsResponse,
         offersResponse,
       ] = await Promise.all([
         loadPublicCommercialProfile(profileId),
-        loadPublicCommercialCatalogs(profileId),
-        loadPublicCommercialOffers(profileId, {
-          limit: 20,
-          offset: 0,
-        }),
+        loadPublicCommercialOffers(profileId, offerQuery),
       ]);
 
       setProfile(profileResponse.profile);
-      setCatalogs(catalogsResponse.catalogs);
       setOffers(offersResponse.offers);
     } catch (loadError) {
       setError(toCommercialUiError(loadError));
@@ -406,7 +382,7 @@ export default function BuddyServicesPublicProfileScreen() {
       incomingCommercialProfileName,
     } = result.conflict;
 
-    Alert.alert(
+    appAlert(
       'Carrito de otro negocio',
       (
         `Tu carrito actual pertenece a ${currentCommercialProfileName}. `
@@ -455,7 +431,7 @@ export default function BuddyServicesPublicProfileScreen() {
     } catch (chatError) {
       const uiError = toCommercialUiError(chatError);
 
-      Alert.alert(
+      appAlert(
         uiError.title || 'No fue posible abrir el chat',
         uiError.message || (
           'Inténtalo nuevamente en unos momentos.'
@@ -665,10 +641,16 @@ export default function BuddyServicesPublicProfileScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              accessibilityLabel="Ver productos del negocio"
+              accessibilityLabel={
+                showsServices && !showsProducts
+                  ? 'Ver servicios del negocio'
+                  : 'Ver productos del negocio'
+              }
               accessibilityRole="button"
               activeOpacity={0.8}
-              onPress={() => setActiveTab('products')}
+              onPress={() => setActiveTab(
+                showsServices && !showsProducts ? 'services' : 'products',
+              )}
               style={styles.offersButton}
             >
               <Store
@@ -677,7 +659,9 @@ export default function BuddyServicesPublicProfileScreen() {
               />
 
               <Text style={styles.offersButtonText}>
-                Ver productos
+                {showsServices && !showsProducts
+                  ? 'Ver servicios'
+                  : 'Ver productos'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -687,23 +671,21 @@ export default function BuddyServicesPublicProfileScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.tabs}
           >
-            <ProfileTabButton
-              active={activeTab === 'products'}
-              label="Productos"
-              onPress={() => setActiveTab('products')}
-            />
+            {showsProducts ? (
+              <ProfileTabButton
+                active={activeTab === 'products'}
+                label="Productos"
+                onPress={() => setActiveTab('products')}
+              />
+            ) : null}
 
-            <ProfileTabButton
-              active={activeTab === 'services'}
-              label="Servicios"
-              onPress={() => setActiveTab('services')}
-            />
-
-            <ProfileTabButton
-              active={activeTab === 'catalogs'}
-              label="Catálogos"
-              onPress={() => setActiveTab('catalogs')}
-            />
+            {showsServices ? (
+              <ProfileTabButton
+                active={activeTab === 'services'}
+                label="Servicios"
+                onPress={() => setActiveTab('services')}
+              />
+            ) : null}
 
             <ProfileTabButton
               active={activeTab === 'information'}
@@ -754,24 +736,6 @@ export default function BuddyServicesPublicProfileScreen() {
                   Este negocio aún no tiene servicios publicados.
                 </Text>
               )}
-            </View>
-          ) : null}
-
-          {activeTab === 'catalogs' ? (
-            <View style={styles.tabContent}>
-              <Text style={styles.sectionTitle}>
-                Catálogos publicados
-              </Text>
-
-              <CatalogList
-                catalogs={catalogs}
-                onPressCatalog={(catalog) => router.push(
-                  buddyServicesPublicCatalogRoute(
-                    profileId,
-                    catalog.id,
-                  ),
-                )}
-              />
             </View>
           ) : null}
 
@@ -1150,43 +1114,6 @@ const styles = StyleSheet.create({
     color: '#806899',
     fontSize: 13,
     lineHeight: 20,
-  },
-  catalogList: {
-    gap: 10,
-  },
-  catalogCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#F0EAF3',
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'row',
-    minHeight: 74,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-  },
-  catalogIcon: {
-    alignItems: 'center',
-    backgroundColor: '#F6EAFE',
-    borderRadius: 12,
-    height: 42,
-    justifyContent: 'center',
-    width: 42,
-  },
-  catalogContent: {
-    flex: 1,
-    marginHorizontal: 11,
-  },
-  catalogName: {
-    color: '#38294E',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  catalogDescription: {
-    color: '#806899',
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 3,
   },
   infoRow: {
     alignItems: 'flex-start',

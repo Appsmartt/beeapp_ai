@@ -17,16 +17,28 @@ export default function NotificacionesPage() {
 
   const loadCampaigns = async () => {
     const rows = await listAdminCampaigns();
+    const mapMode = (raw: unknown): NotificationCampaign['modoDestinatario'] => {
+      const value = String(raw || '').toLowerCase();
+      if (value === 'segment' || value === 'segmento') return 'segmento';
+      if (value === 'specific' || value === 'especificos') return 'especificos';
+      return 'todos';
+    };
+    const mapStatus = (raw: unknown): NotificationStatus => {
+      const value = String(raw || '').toLowerCase();
+      if (value === 'scheduled' || value === 'programada') return 'programada';
+      if (value === 'cancelled' || value === 'cancelada') return 'cancelada';
+      return 'enviada';
+    };
     setNotifications(rows.map((row) => ({
       id: String(row.id || ''),
-      titulo: String(row.titulo || ''),
-      mensaje: String(row.mensaje || ''),
-      modoDestinatario: (row.modoDestinatario || 'todos') as NotificationCampaign['modoDestinatario'],
-      cantidadDestinatarios: Number(row.cantidadDestinatarios || 0),
-      fechaEnvio: String(row.fechaEnvio || ''),
-      estado: String(row.estado || 'enviada') as NotificationStatus,
-      entregados: Number(row.entregados || 0),
-      abiertos: Number(row.abiertos || 0),
+      titulo: String(row.titulo ?? row.title ?? ''),
+      mensaje: String(row.mensaje ?? row.body ?? ''),
+      modoDestinatario: mapMode(row.modoDestinatario ?? row.recipient_mode),
+      cantidadDestinatarios: Number(row.cantidadDestinatarios ?? row.recipient_count ?? 0),
+      fechaEnvio: String(row.fechaEnvio ?? row.sent_at ?? row.scheduled_for ?? row.created_at ?? ''),
+      estado: mapStatus(row.estado ?? row.status),
+      entregados: Number(row.entregados ?? row.recipient_count ?? 0),
+      abiertos: Number(row.abiertos ?? 0),
     })));
   };
 

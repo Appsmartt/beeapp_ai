@@ -3,18 +3,19 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Save, Users } from 'lucide-react';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
-import type { Plan, PlanLimits } from '@/lib/admin/types';
+import type { Plan } from '@/lib/admin/types';
 import { formatNumber } from '@/lib/admin/format';
 import PlanFeaturesEditor from './PlanFeaturesEditor';
 import PlanPreviewCard from './PlanPreviewCard';
 
 interface PlanEditorProps {
   plan: Plan;
+  isSuperadmin?: boolean;
   onSave: (plan: Plan) => void;
   onCancel: () => void;
 }
 
-export default function PlanEditor({ plan, onSave, onCancel }: PlanEditorProps) {
+export default function PlanEditor({ plan, isSuperadmin = false, onSave, onCancel }: PlanEditorProps) {
   const [draft, setDraft] = useState<Plan>(plan);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -27,27 +28,38 @@ export default function PlanEditor({ plan, onSave, onCancel }: PlanEditorProps) 
     setDraft((prev) => ({ ...prev, [key]: value }));
   };
 
-  const setLimit = (key: keyof PlanLimits, value: string) => {
-    setField('limites', { ...draft.limites, [key]: Math.max(0, Number(value) || 0) });
-  };
-
   return (
     <>
-      <div className="plan-editor-header">
-        <button className="back-link" onClick={onCancel}>
-          <ArrowLeft size={15} />
-          <span>Volver a los planes</span>
+      <div
+        className="plan-editor-header"
+        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <button type="button" className="back-link" onClick={onCancel}>
+            <ArrowLeft size={15} />
+            <span>Volver a los planes</span>
+          </button>
+          <span className="panel-card-title">Editar plan {plan.nombre}</span>
+        </div>
+        <button
+          type="button"
+          className="send-notification-btn"
+          style={{ width: 'auto', padding: '10px 18px' }}
+          disabled={!draft.nombre.trim()}
+          onClick={() => setConfirmOpen(true)}
+        >
+          <Save size={16} />
+          <span>Guardar cambios</span>
         </button>
-        <span className="panel-card-title">Editar plan {plan.nombre}</span>
       </div>
 
       <div className="user-detail-grid">
-        <div className="user-detail-column">
+        <div className="user-detail-column" style={{ position: 'sticky', top: 20, alignSelf: 'start' }}>
           <div className="panel-card">
             <span className="panel-card-title">Información del plan</span>
             <div className="form-field">
               <label className="form-field-label">Nombre</label>
-              <input className="form-field-input" value={draft.nombre} maxLength={30} onChange={(e) => setField('nombre', e.target.value)} />
+              <input className="form-field-input" value={draft.nombre} maxLength={40} onChange={(e) => setField('nombre', e.target.value)} />
             </div>
             <div className="form-field">
               <label className="form-field-label">Descripción</label>
@@ -68,36 +80,51 @@ export default function PlanEditor({ plan, onSave, onCancel }: PlanEditorProps) 
                 ? `El precio anual equivale a un descuento del ${descuentoAnual}% frente al pago mensual.`
                 : 'El precio anual no ofrece descuento frente al pago mensual.'}
             </p>
-          </div>
-
-          <div className="panel-card">
-            <span className="panel-card-title">Límites del plan</span>
-            <div className="plan-limits-grid">
-              <div className="form-field">
-                <label className="form-field-label">Almacenamiento (GB)</label>
-                <input type="number" min={0} className="form-field-input" value={draft.limites.almacenamientoGB} onChange={(e) => setLimit('almacenamientoGB', e.target.value)} />
+            <div className="feature-toggle-list" style={{ marginTop: 12 }}>
+              <div className="feature-toggle-row">
+                <span className="feature-toggle-label">
+                  Habilitar compra directa en la app/web (Bre-B){!isSuperadmin ? ' (Solo Superadmin)' : ''}
+                </span>
+                <button
+                  type="button"
+                  disabled={!isSuperadmin}
+                  style={!isSuperadmin ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+                  className={`toggle-switch ${draft.purchasable ? 'on' : ''}`}
+                  onClick={() => isSuperadmin && setField('purchasable', !draft.purchasable)}
+                >
+                  <span className="toggle-switch-knob" />
+                </button>
               </div>
-              <div className="form-field">
-                <label className="form-field-label">Dispositivos</label>
-                <input type="number" min={0} className="form-field-input" value={draft.limites.dispositivos} onChange={(e) => setLimit('dispositivos', e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label className="form-field-label">Ofertas de perfil profesional</label>
-                <input type="number" min={0} className="form-field-input" value={draft.limites.ofertasPerfil} onChange={(e) => setLimit('ofertasPerfil', e.target.value)} />
+              <div className="feature-toggle-row">
+                <span className="feature-toggle-label">
+                  Visible en el catálogo público{!isSuperadmin ? ' (Solo Superadmin)' : ''}
+                </span>
+                <button
+                  type="button"
+                  disabled={!isSuperadmin}
+                  style={!isSuperadmin ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+                  className={`toggle-switch ${draft.isActive ? 'on' : ''}`}
+                  onClick={() => isSuperadmin && setField('isActive', !draft.isActive)}
+                >
+                  <span className="toggle-switch-knob" />
+                </button>
               </div>
             </div>
-            <p className="form-hint">Usa 0 en almacenamiento para indicar sin límite.</p>
           </div>
 
           <PlanFeaturesEditor
-            funciones={draft.funciones}
+            planId={draft.id}
+            entitlements={draft.entitlements}
+            deviceLimit={draft.limites.dispositivos}
             caracteristicas={draft.caracteristicas}
-            onToggle={(key, value) => setField('funciones', { ...draft.funciones, [key]: value })}
+            isSuperadmin={isSuperadmin}
+            onEntitlementsChange={(value) => setField('entitlements', value)}
+            onDeviceLimitChange={(value) => setField('limites', { ...draft.limites, dispositivos: value })}
             onCaracteristicasChange={(list) => setField('caracteristicas', list)}
           />
         </div>
 
-        <div className="user-detail-column">
+        <div className="user-detail-column" style={{ position: 'sticky', top: 20, alignSelf: 'start' }}>
           <div className="panel-card">
             <span className="panel-card-title">Vista previa para el usuario</span>
             <PlanPreviewCard plan={draft} descuentoAnual={descuentoAnual} />

@@ -18,6 +18,10 @@ const distDir = process.env.VERCEL === '1' || process.env.NODE_ENV === 'developm
 /** @type {import('next').NextConfig} */
 const nextConfig = {
     distDir,
+    experimental: {
+        // The workspace API client already exposes its source through transpilePackages.
+        optimizePackageImports: ['lucide-react'],
+    },
     transpilePackages: [
         '@beeapp/api-client',
         '@beeapp/design-system',

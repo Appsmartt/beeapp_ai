@@ -13,6 +13,8 @@ import com.facebook.react.defaults.DefaultReactNativeHost
 import com.facebook.soloader.SoLoader
 import com.beeapp.mobile.statusvideo.StatusVideoTranscoderPackage
 import com.beeapp.mobile.chatdownloads.ChatDownloadsPackage
+import com.beeapp.mobile.calls.BuddyCallsPackage
+import com.beeapp.mobile.calls.CallAlerts
 
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ReactNativeHostWrapper
@@ -23,7 +25,7 @@ class MainApplication : Application(), ReactApplication {
         this,
         object : DefaultReactNativeHost(this) {
           override fun getPackages(): List<ReactPackage> {
-            return PackageList(this).packages + StatusVideoTranscoderPackage() + ChatDownloadsPackage()
+            return PackageList(this).packages + StatusVideoTranscoderPackage() + ChatDownloadsPackage() + BuddyCallsPackage()
           }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"
@@ -41,6 +43,7 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     createBuddyNotificationChannels(this)
+    CallAlerts.initializeChannels(this)
     SoLoader.init(this, false)
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.

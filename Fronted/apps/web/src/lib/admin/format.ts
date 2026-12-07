@@ -11,15 +11,21 @@ export function formatNumber(value: number): string {
 }
 
 export function formatDate(dateIso: string): string {
+  if (!dateIso) return '—';
+  const date = new Date(dateIso);
+  if (Number.isNaN(date.getTime())) return '—';
   return new Intl.DateTimeFormat('es-CO', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
-  }).format(new Date(dateIso));
+  }).format(date);
 }
 
 export function formatRelativeTime(dateIso: string): string {
-  const diffMs = Date.now() - new Date(dateIso).getTime();
+  if (!dateIso) return '—';
+  const time = new Date(dateIso).getTime();
+  if (Number.isNaN(time)) return '—';
+  const diffMs = Date.now() - time;
   const diffMin = Math.round(diffMs / 60000);
 
   if (diffMin < 1) return 'Justo ahora';

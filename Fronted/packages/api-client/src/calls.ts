@@ -46,6 +46,8 @@ export interface CallSession {
   updated_at?: string;
   started_at?: string | null;
   ended_at?: string | null;
+  ring_expires_at?: string | null;
+  answered_at?: string | null;
 }
 
 export interface CallParticipant {
@@ -66,6 +68,10 @@ export interface CallCredentialsResponse {
   can_end_call: boolean;
   can_kick_participants: boolean;
   agora: AgoraCallCredentials;
+  display_name?: string | null;
+  avatar_file_id?: string | null;
+  caller_name?: string | null;
+  caller_avatar_file_id?: string | null;
 }
 
 export interface CallParticipantResponse {
@@ -74,10 +80,16 @@ export interface CallParticipantResponse {
 
 export interface CallDetailResponse {
   call: CallSession;
+  can_answer?: boolean;
+  device_can_connect?: boolean;
   participant?: CallParticipant | null;
   participants: CallParticipant[];
   can_end_call: boolean;
   can_kick_participants: boolean;
+  display_name?: string | null;
+  avatar_file_id?: string | null;
+  caller_name?: string | null;
+  caller_avatar_file_id?: string | null;
 }
 
 export interface CallHistoryResponse {
@@ -283,6 +295,20 @@ export function endCall(
   );
 }
 
+export function markCallMissed(
+  auth: AuthCredentials,
+  callId: string,
+  payload: CallActorPayload,
+): Promise<CallDetailResponse> {
+  return api.post<CallDetailResponse>(
+    `${callPath(callId)}miss/`,
+    payload,
+    {
+      auth: requireBearerAuth(auth),
+    },
+  );
+}
+
 export function getCallDetail(
   auth: AuthCredentials,
   callId: string,
@@ -327,5 +353,11 @@ export function getConversationCallHistory(
     {
       auth: requireBearerAuth(auth),
     },
+  );
+}
+
+export function keepCallAlive(auth: AuthCredentials, callId: string, payload: CallActorPayload): Promise<CallDetailResponse> {
+  return api.post<CallDetailResponse>(
+    `${callPath(callId)}heartbeat/`, payload, { auth: requireBearerAuth(auth) },
   );
 }

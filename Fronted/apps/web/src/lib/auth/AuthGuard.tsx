@@ -3,6 +3,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
+import { RegistrationPhoneStep } from '@/components/client/PhoneSignInPanel';
 import { homePathForRole, isAdminRole } from './session';
 
 type AuthArea = 'client' | 'admin';
@@ -23,7 +24,7 @@ export default function AuthGuard({
   children: ReactNode;
 }) {
   const router = useRouter();
-  const { status, profile } = useAuth();
+  const { status, profile, sessionConfirmed } = useAuth();
   const isAdmin = isAdminRole(profile?.role);
   const allowed = area === 'admin' ? isAdmin : !isAdmin;
 
@@ -33,22 +34,22 @@ export default function AuthGuard({
       return;
     }
 
-    if (status !== 'ready' || !profile) {
+    if (status !== 'ready' || !sessionConfirmed || !profile) {
       return;
     }
 
     if (!allowed) {
       router.replace(homePathForRole(profile.role));
     }
-  }, [allowed, profile, router, status]);
+  }, [allowed, profile, router, sessionConfirmed, status]);
 
-  if (status !== 'ready' || !profile || !allowed) {
+  if (status !== 'ready' || !sessionConfirmed || !profile || !allowed) {
     return <AuthSpinner />;
   }
 
   return (
     <div className="motion-fade-in flex min-h-0 flex-1 flex-col">
-      {children}
+      <RegistrationPhoneStep key={profile.id} userId={profile.id}>{children}</RegistrationPhoneStep>
     </div>
   );
 }

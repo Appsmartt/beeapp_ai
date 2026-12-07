@@ -18,28 +18,47 @@ import {
   ChevronDown,
   User,
   Settings,
+  ShieldCheck,
+  ShieldAlert,
+  CircleDollarSign,
+  FileDown,
+  Tags,
+  UserCog,
 } from 'lucide-react';
-import { getAdminActivityFeed } from '@beeapp/api-client';
+import { getAdminActivityFeed, listAdminStaff } from '@beeapp/api-client';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
+import { AdminInfoDialogHost } from '@/components/admin/AdminInfoDialog';
 import { useExitTransition } from '@/components/motion/useExitTransition';
 import AuthGuard from '@/lib/auth/AuthGuard';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { formatRelativeTime } from '@/lib/admin/format';
 
 const NAV_ITEMS = [
-  { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/admin/usuarios', label: 'Usuarios', icon: Users },
-  { href: '/admin/suscripciones', label: 'Suscripciones', icon: CreditCard },
-  { href: '/admin/notificaciones', label: 'Notificaciones', icon: Bell },
-  { href: '/admin/configuracion', label: 'Configuraciones', icon: Settings },
+  { href: '/admin', label: 'Dashboard', icon: LayoutDashboard, permission: '' },
+  { href: '/admin/usuarios', label: 'Usuarios', icon: Users, permission: 'usuarios' },
+  { href: '/admin/verificaciones', label: 'Verificaciones', icon: ShieldCheck, permission: 'verificaciones' },
+  { href: '/admin/suscripciones', label: 'Suscripciones', icon: CreditCard, permission: 'suscripciones' },
+  { href: '/admin/notificaciones', label: 'Notificaciones', icon: Bell, permission: 'notificaciones' },
+  { href: '/admin/costos', label: 'Costos', icon: CircleDollarSign, permission: 'costos' },
+  { href: '/admin/reportes', label: 'Reportes', icon: FileDown, permission: 'reportes' },
+  { href: '/admin/control-estado', label: 'Control de Estado', icon: ShieldAlert, permission: 'control_estado' },
+  { href: '/admin/categorias', label: 'Categorías', icon: Tags, permission: 'categorias' },
+  { href: '/admin/equipo', label: 'Equipo', icon: UserCog, permission: 'equipo' },
+  { href: '/admin/configuracion', label: 'Configuraciones', icon: Settings, permission: 'configuracion' },
 ];
 
 function getPageTitle(pathname: string): string {
   if (pathname === '/admin') return 'Resumen del Panel';
   if (/^\/admin\/usuarios\/[^/]+$/.test(pathname)) return 'Detalle de Usuario';
   if (pathname.startsWith('/admin/usuarios')) return 'Usuarios Registrados';
+  if (pathname.startsWith('/admin/verificaciones')) return 'Verificaciones';
   if (pathname.startsWith('/admin/suscripciones')) return 'Control de Suscripciones';
   if (pathname.startsWith('/admin/notificaciones')) return 'Notificaciones Push';
+  if (pathname.startsWith('/admin/costos')) return 'Costos y simulador';
+  if (pathname.startsWith('/admin/reportes')) return 'Reportes';
+  if (pathname.startsWith('/admin/control-estado')) return 'Control de Estado';
+  if (pathname.startsWith('/admin/categorias')) return 'Categorías';
+  if (pathname.startsWith('/admin/equipo')) return 'Equipo';
   if (pathname.startsWith('/admin/configuracion')) return 'Configuraciones Generales';
   if (pathname.startsWith('/admin/perfil')) return 'Perfil del Administrador';
   return 'Panel de Control';
@@ -66,6 +85,66 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [alerts, setAlerts] = useState<Array<{ id: string; text: string; time: string }>>([]);
+  const [readAlertIds, setReadAlertIds] = useState<string[]>([]);
+  const [permissions, setPermissions] = useState<string[]>([]);
+
+  const readStorageKey = `buddy_admin_read_alerts_${profile?.id || 'default'}`;
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(readStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setReadAlertIds(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch {
+      setReadAlertIds([]);
+    }
+  }, [readStorageKey]);
+
+  const persistReadIds = (ids: string[]) => {
+    setReadAlertIds(ids);
+    try {
+      window.localStorage.setItem(readStorageKey, JSON.stringify(ids.slice(-100)));
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  };
+
+  const unreadAlertsCount = alerts.filter((item) => !readAlertIds.includes(item.id)).length;
+
+  const handleMarkAllRead = () => {
+    if (alerts.length === 0) return;
+    const merged = Array.from(new Set([...readAlertIds, ...alerts.map((item) => item.id)]));
+    persistReadIds(merged);
+  };
+
+  const handleMarkOneRead = (id: string) => {
+    if (readAlertIds.includes(id)) return;
+    persistReadIds([...readAlertIds, id]);
+  };
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    listAdminStaff()
+      .then((rows) => {
+        const mine = rows.find((row) => row.id === profile.id);
+        setPermissions(mine?.permissions || []);
+      })
+      .catch(() => setPermissions([]));
+  }, [profile?.id]);
+
+  const limited = profile?.role !== 'SUPERADMIN' && permissions.length > 0;
+  const visibleItems = NAV_ITEMS.filter((item) => (
+    !limited || item.permission === '' || item.permission === 'equipo' || permissions.includes(item.permission)
+  ));
+  const currentItem = NAV_ITEMS.find((item) => (
+    item.href === '/admin' ? pathname === item.href : pathname.startsWith(item.href)
+  ));
+  const blocked = Boolean(
+    limited
+    && currentItem?.permission
+    && currentItem.permission !== 'equipo'
+    && !permissions.includes(currentItem.permission),
+  );
 
   useEffect(() => {
     getAdminActivityFeed()
@@ -115,7 +194,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const isActive = item.href === '/admin' ? pathname === item.href : pathname.startsWith(item.href);
             return (
               <Link
@@ -180,27 +259,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 className="topbar-action-icon-btn"
               >
                 <Bell size={18} />
-                {alerts.length > 0 ? <span className="notification-red-dot" /> : null}
+                {unreadAlertsCount > 0 ? <span className="notification-red-dot" /> : null}
               </button>
 
               {notificationsOpen && (
                 <div className="notifications-popover-panel">
                   <div className="popover-panel-header">
                     <span className="popover-panel-title">Notificaciones</span>
-                    <span className="popover-panel-mark-read">Marcar como leídas</span>
+                    {unreadAlertsCount > 0 ? (
+                      <button
+                        type="button"
+                        className="popover-panel-mark-read"
+                        style={{ background: 'none', border: 'none', padding: 0 }}
+                        onClick={handleMarkAllRead}
+                      >
+                        Marcar como leídas
+                      </button>
+                    ) : (
+                      <span className="popover-panel-mark-read" style={{ color: '#9CA3AF', cursor: 'default' }}>
+                        Todas leídas
+                      </span>
+                    )}
                   </div>
                   <div className="popover-notifications-list">
                     {alerts.length === 0 ? (
                       <p className="notification-row-text">No hay actividad reciente.</p>
-                    ) : alerts.map((notif) => (
-                      <div key={notif.id} className="notification-list-row">
-                        <div className="notification-row-dot unread" />
-                        <div className="notification-row-text-col">
-                          <p className="notification-row-text">{notif.text}</p>
-                          <span className="notification-row-time">{notif.time}</span>
+                    ) : alerts.map((notif) => {
+                      const isRead = readAlertIds.includes(notif.id);
+                      return (
+                        <div
+                          key={notif.id}
+                          className="notification-list-row"
+                          onClick={() => handleMarkOneRead(notif.id)}
+                          style={{ cursor: isRead ? 'default' : 'pointer' }}
+                        >
+                          <div className={`notification-row-dot ${isRead ? 'read' : 'unread'}`} />
+                          <div className="notification-row-text-col">
+                            <p className="notification-row-text">{notif.text}</p>
+                            <span className="notification-row-time">{notif.time}</span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -236,7 +336,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        <main className="admin-content-canvas">{children}</main>
+        <main className="admin-content-canvas">
+          {blocked ? (
+            <div className="panel-card">
+              <span className="panel-card-title">Sin permiso para esta sección</span>
+            </div>
+          ) : children}
+        </main>
       </div>
 
       <ConfirmDialog
@@ -249,6 +355,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         onConfirm={handleConfirmLogout}
         onCancel={() => setConfirmLogoutOpen(false)}
       />
+      <AdminInfoDialogHost />
     </div>
     </AuthGuard>
   );

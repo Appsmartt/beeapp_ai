@@ -119,7 +119,7 @@ export default function ContactsModule() {
       {/* RIGHT COLUMN: Contact Detail */}
       <div className={`flex-1 flex-col ${selectedContact ? 'flex' : 'hidden lg:flex'}`}>
         {selectedContact ? (
-          <ContactDetail contact={selectedContact} onBack={() => setSelectedContact(null)} />
+          <ContactDetail key={selectedContact.id} contact={selectedContact} onBack={() => setSelectedContact(null)} />
         ) : (
           <div className="hidden lg:flex flex-1 items-center justify-center p-12 text-center text-neutral-400 bg-neutral-50/50">
             <div className="space-y-3 max-w-xs">

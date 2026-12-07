@@ -1,10 +1,15 @@
 import { Suspense } from 'react';
 import BeeServicesWorkspace from '@/components/client/beeservices/BeeServicesWorkspace';
+import { AppRouteSkeleton } from '@/components/client/RouteSkeleton';
+import { HideVoiceFabOnChats } from '@/components/client/VoiceAssistantFab';
 
 export default function BeeServicesPage() {
   return (
-    <Suspense fallback={null}>
-      <BeeServicesWorkspace />
-    </Suspense>
+    <>
+      <HideVoiceFabOnChats active />
+      <Suspense fallback={<AppRouteSkeleton />}>
+        <BeeServicesWorkspace />
+      </Suspense>
+    </>
   );
 }

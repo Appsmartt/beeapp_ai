@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   ChangeEvent,
   FormEvent,
@@ -139,7 +140,7 @@ function createEmptySocialLinks(): Record<SocialPlatform, string> {
 }
 
 const inputClass =
-  'h-12 w-full rounded-xl border border-[#E4D8F2] bg-[#FCFAFF] py-0 pl-11 pr-3.5 text-sm text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-brand-primary focus:bg-white focus:ring-4 focus:ring-brand-primary/10 disabled:cursor-not-allowed disabled:opacity-60';
+  'h-11 w-full min-w-0 rounded-xl border border-[#E4D8F2] bg-[#FCFAFF] py-0 pl-10 pr-3 text-base text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-brand-primary focus:bg-white focus:ring-4 focus:ring-brand-primary/10 disabled:cursor-not-allowed disabled:opacity-60 sm:h-12 sm:pl-11 sm:pr-3.5 sm:text-sm';
 
 function ProfileSection({
   title,
@@ -151,8 +152,8 @@ function ProfileSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-3xl border border-[#E7DFF3] bg-white p-5 shadow-[0_8px_24px_rgba(96,37,210,0.05)] sm:p-6">
-      <div className="mb-5">
+    <section className="min-w-0 rounded-3xl border border-[#E7DFF3] bg-white p-3.5 shadow-[0_8px_24px_rgba(96,37,210,0.05)] sm:p-6">
+      <div className="mb-3 sm:mb-5">
         <h2 className="text-base font-semibold text-neutral-900">{title}</h2>
         <p className="mt-1 text-sm leading-5 text-[#6B5B8A]">{description}</p>
       </div>
@@ -257,6 +258,16 @@ export function EditProfilePanel({
   useEffect(() => {
     void loadRegistrationCountries().then(setCountries);
   }, []);
+
+  useEffect(() => {
+    if (!countries.length || !initialProfile) {
+      return;
+    }
+
+    setCountry((current) => (
+      current ?? getCountryByDialCode(initialProfile.phone_dial_code, countries)
+    ));
+  }, [countries, initialProfile]);
 
   useEffect(() => {
     let isMounted = true;
@@ -378,7 +389,12 @@ export function EditProfilePanel({
         }))
         .filter((socialLink) => Boolean(socialLink.url));
 
-      if (!country) {
+      const resolvedCountry = country
+        ?? getCountryByDialCode(initialProfile?.phone_dial_code ?? null, countries)
+        ?? countries[0]
+        ?? null;
+
+      if (!resolvedCountry) {
         setRequestError('Lista de países no disponible.');
         return;
       }
@@ -387,7 +403,7 @@ export function EditProfilePanel({
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         email: email.trim().toLowerCase(),
-        phone_dial_code: country.dialCode.replace('+', ''),
+        phone_dial_code: resolvedCountry.dialCode.replace('+', ''),
         phone_number: phone.replace(/\D/g, ''),
         occupation: occupation.trim() || null,
         location: location.trim() || null,
@@ -467,7 +483,7 @@ export function EditProfilePanel({
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       'Tu foto dejará de mostrarse en tu perfil. ¿Quitar foto?',
     );
 
@@ -520,13 +536,13 @@ export function EditProfilePanel({
     <>
       <form
         onSubmit={handleSubmit}
-        className="space-y-5 select-none"
+        className="min-w-0 space-y-3 select-none sm:space-y-5"
       >
         <section className="overflow-hidden rounded-3xl border border-[#E7DFF3] bg-white shadow-[0_8px_24px_rgba(96,37,210,0.05)]">
-          <div className="h-24 bg-gradient-to-r from-[#6025d2] via-[#7B4AD8] to-[#C4B5E8]" />
-          <div className="px-5 pb-6 sm:px-6">
+          <div className="h-20 bg-gradient-to-r from-[#6025d2] via-[#7B4AD8] to-[#C4B5E8] sm:h-24" />
+          <div className="px-3.5 pb-4 sm:px-6 sm:pb-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <div className="flex items-end gap-4">
+              <div className="flex min-w-0 items-end gap-3 sm:gap-4">
                 <input
                   ref={avatarInputRef}
                   type="file"
@@ -619,7 +635,7 @@ export function EditProfilePanel({
           title="Datos personales"
           description="Nombre, correo y teléfono con los que inicias sesión."
         >
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-neutral-800">
                 Nombre *
@@ -695,7 +711,7 @@ export function EditProfilePanel({
                 Número de teléfono *
               </label>
               <div
-                className={`flex h-12 items-stretch overflow-hidden rounded-xl border bg-[#FCFAFF] transition-colors focus-within:border-brand-primary focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-primary/10 ${
+                className={`flex h-11 min-w-0 items-stretch rounded-xl border bg-[#FCFAFF] transition-colors focus-within:border-brand-primary focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-primary/10 sm:h-12 ${
                   isSaving
                     ? 'cursor-not-allowed opacity-60'
                     : 'border-[#E4D8F2]'
@@ -718,7 +734,7 @@ export function EditProfilePanel({
                   }}
                   placeholder="300 000 0000"
                   disabled={isSaving}
-                  className="min-w-0 flex-1 border-0 bg-transparent px-3.5 text-sm text-neutral-900 outline-none ring-0 placeholder:text-neutral-400 disabled:cursor-not-allowed"
+                  className="min-w-0 flex-1 rounded-r-xl border-0 bg-transparent px-2.5 text-base text-neutral-900 outline-none ring-0 placeholder:text-neutral-400 disabled:cursor-not-allowed sm:px-3.5 sm:text-sm"
                 />
               </div>
             </div>
@@ -729,7 +745,7 @@ export function EditProfilePanel({
           title="Información profesional"
           description="Aparece en tu perfil cuando alguien abre tu contacto."
         >
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-neutral-800">
                 Ocupación
@@ -774,7 +790,7 @@ export function EditProfilePanel({
           title="Redes sociales"
           description="Enlaces públicos. Déjalos vacíos si no quieres mostrarlos."
         >
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
             {SOCIAL_FIELDS.map((field) => {
               const Icon = field.icon;
 
@@ -806,7 +822,7 @@ export function EditProfilePanel({
           <button
             type="button"
             onClick={handleDiscard}
-            disabled={isSaving}
+            disabled={isSaving || isAvatarBusy}
             className="h-12 rounded-xl border border-[#E4D8F2] bg-white px-5 text-sm font-medium text-neutral-700 transition-colors hover:bg-[#F7F2FC] disabled:cursor-not-allowed disabled:opacity-60 sm:min-w-36"
           >
             Descartar
@@ -816,6 +832,7 @@ export function EditProfilePanel({
             type="submit"
             disabled={
               isSaving
+              || isAvatarBusy
               || !firstName.trim()
               || !lastName.trim()
               || !isEmailValid

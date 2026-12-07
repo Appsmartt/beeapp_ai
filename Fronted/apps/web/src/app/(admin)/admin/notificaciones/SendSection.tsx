@@ -1,8 +1,10 @@
 'use client';
 
+import { showNotice } from '@/components/AppDialogs';
 import { useEffect, useState } from 'react';
 import { Send, Clock, X } from 'lucide-react';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import PhonePreview from '@/components/admin/PhonePreview';
 import RecipientPicker, { DEFAULT_RECIPIENT_SELECTION, type RecipientSelection } from '@/components/admin/RecipientPicker';
 import { sendAdminNotificationCampaign } from '@beeapp/api-client';
@@ -94,9 +96,15 @@ export default function SendSection({ onSend, editingCampaign, onDoneEditing }: 
       setConfirmOpen(false);
       resetForm();
       onDoneEditing();
+      void showAdminSuccess(
+        result.estado === 'programada'
+          ? 'La notificación quedó programada correctamente.'
+          : 'La notificación se envió correctamente a los destinatarios.',
+        result.estado === 'programada' ? 'Notificación programada' : 'Notificación enviada',
+      );
     } catch (error) {
       setConfirmOpen(false);
-      window.alert(error instanceof Error ? error.message : 'No fue posible enviar la campaña.');
+      await showNotice(error instanceof Error ? error.message : 'No fue posible enviar la campaña.');
     }
   };
 

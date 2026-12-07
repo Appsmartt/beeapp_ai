@@ -103,7 +103,9 @@ export default function CommercialCategoryGrid({
   disabled = false,
   onPressCategory,
 }: CommercialCategoryGridProps) {
-  if (categories.length === 0) {
+  const rootCategories = categories.filter((category) => !category.parent_id);
+
+  if (rootCategories.length === 0) {
     return null;
   }
 
@@ -114,7 +116,7 @@ export default function CommercialCategoryGrid({
       </Text>
 
       <View style={styles.categoryGrid}>
-        {categories.map((category) => {
+        {rootCategories.map((category) => {
           const Icon = getCategoryIcon(category);
 
           return (

@@ -1,19 +1,21 @@
-import { useMemo, useState } from 'react';
+import {
+  useMemo,
+  useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    TouchableWithoutFeedback,
-    View,
-    } from 'react-native';
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
+} from 'react-native';
+import { appAlert } from '../../src/components/feedback/appAlert';
 import { useRouter } from 'expo-router';
 import {
     Check,
@@ -27,12 +29,14 @@ import {
     UserPlus,
     } from 'lucide-react-native';
 import { colors } from '@beeapp/design-system';
-import { registerUser } from '@beeapp/api-client';
+import { registerUser, registrationPhone } from '@beeapp/api-client';
 import type { RegisterUserPayload } from '@beeapp/shared-types';
 
 import CountryCodeModal from '../../src/components/contacts/CountryCodeModal';
 import ScreenSafeArea from '../../src/components/layout/ScreenSafeArea';
 import { COUNTRIES, type Country } from '../../src/mocks/countries';
+
+import { saveAuthSession } from '../../src/services/authSession';
 
 const registerLogoSource = require('../../src/assets/short_logo.png');
 
@@ -120,7 +124,7 @@ export default function RegisterScreen() {
 
         if (!normalizedPhoneNumber) {
         nextErrors.phoneNumber = 'Ingresa tu número de celular.';
-        } else if (normalizedPhoneNumber.length < 7) {
+        } else if (normalizedPhoneNumber.length < 7 || !registrationPhone(selectedCountry.dialCode, normalizedPhoneNumber)) {
         nextErrors.phoneNumber = 'Ingresa un número de celular válido.';
         }
 
@@ -166,13 +170,30 @@ export default function RegisterScreen() {
 
         const response = await registerUser(payload);
 
-        Alert.alert(
-            'Cuenta creada',
-            `Bienvenido a Buddy AI, ${response.user.first_name}. Tu cuenta y perfil fueron creados correctamente.`,
+        if (response.session) {
+            await saveAuthSession({
+                session: response.session,
+                user: response.user,
+                deviceSessionId: null,
+            });
+            router.replace({
+                pathname: '/(auth)/link-phone',
+                params: {
+                    userId: response.user.id,
+                    phone: selectedCountry.dialCode + payload.phone_number,
+                    from: 'registration',
+                },
+            });
+            return;
+        }
+
+        appAlert(
+            'Confirma tu correo',
+            'Abre el enlace que recibiste por correo. Luego entra con tu correo y contraseña para verificar tu celular por SMS.',
             [
             {
                 text: 'Ir a iniciar sesión',
-                onPress: () => router.replace('/(auth)/login'),
+                onPress: () => router.replace({ pathname: '/(auth)/login', params: { method: 'password' } }),
             },
             ],
         );

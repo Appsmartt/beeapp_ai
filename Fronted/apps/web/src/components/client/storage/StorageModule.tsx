@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   ChangeEvent,
   useCallback,
@@ -19,20 +20,34 @@ import {
   createCurrentWebStorageFileShare,
   createCurrentWebStorageFolder,
   createCurrentWebStorageTag,
+  deleteCurrentWebStorageFolder,
+  deleteCurrentWebStorageTag,
+  getAccountSecurityPinStatus,
+  getCurrentWebReceivedStorageShares,
   getCurrentWebStorageFileAccess,
   getCurrentWebStorageFiles,
   getCurrentWebStorageFileTags,
   getCurrentWebStorageFolders,
   getCurrentWebStorageSummary,
   getCurrentWebStorageTags,
+  hideCurrentWebReceivedStorageShare,
   moveCurrentWebStorageFile,
   moveCurrentWebStorageFileToTrash,
   moveCurrentWebStorageFolder,
+  permanentlyDeleteCurrentWebStorageFile,
   renameCurrentWebStorageFile,
   renameCurrentWebStorageFolder,
   replaceCurrentWebStorageFileTags,
+  restoreCurrentWebStorageFile,
   uploadCurrentWebStorageFiles,
 } from '@beeapp/api-client';
+import { getWebAuth } from '@/lib/client/webAuth';
+import PinLockModal from '../chat/modals/PinLockModal';
+import {
+  homeSearchEmptyCopy,
+  useHomeModuleSearch,
+  useHomeSearch,
+} from '@/components/client/home/HomeSearchContext';
 import type {
   FileSharePermission,
   StorageFile,
@@ -42,7 +57,6 @@ import type {
   StorageTag,
 } from '@beeapp/shared-types';
 
-import ModuleNotificationBell from '../ModuleNotificationBell';
 import StorageOptionsBar, {
   StorageFilter,
 } from './StorageOptionsBar';
@@ -54,6 +68,7 @@ import StorageRow from './StorageRow';
 import StoragePreview from './StoragePreview';
 import StorageCreateMenu from './StorageCreateMenu';
 import StorageShareModal from './StorageShareModal';
+import ModuleNotificationBell from '@/components/client/ModuleNotificationBell';
 import {
   CreateFolderModal,
   MoveFolderModal,
@@ -143,6 +158,10 @@ function getItemType(
     return 'video';
   }
 
+  if (file.kind === 'audio' || file.mime_type?.startsWith('audio/')) {
+    return 'audio';
+  }
+
   if (file.kind === 'archive') {
     return 'zip';
   }
@@ -156,6 +175,29 @@ function getItemType(
   }
 
   return 'doc';
+}
+
+const STORAGE_PROTECTED_IDS_KEY = 'beeapp.web.storage.protected-ids.v1';
+
+function readProtectedStorageIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PROTECTED_IDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeProtectedStorageIds(ids: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_PROTECTED_IDS_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore
+  }
 }
 
 function mapTagToCategory(
@@ -174,6 +216,7 @@ function mapTagToCategory(
 function mapFolderToItem(
   folder: StorageFolder,
   itemCount: number,
+  isProtected = false,
 ): WebStorageItem {
   return {
     id: folder.id,
@@ -181,13 +224,16 @@ function mapFolderToItem(
     type: 'folder',
     itemCount,
     date: formatStorageDate(folder.updated_at),
+    updatedAtIso: folder.updated_at,
     parentId: folder.parent_id,
+    isProtected,
   };
 }
 
 function mapFileToItem(
   file: StorageFile,
   categoryIds: string[],
+  isProtected = false,
 ): WebStorageItem {
   return {
     id: file.id,
@@ -196,10 +242,12 @@ function mapFileToItem(
     size: formatBytes(file.size_bytes),
     sizeBytes: file.size_bytes,
     date: formatStorageDate(file.updated_at),
+    updatedAtIso: file.updated_at,
     parentId: file.folder_id,
     categoryIds,
     extension: file.extension,
     mimeType: file.mime_type,
+    isProtected,
   };
 }
 
@@ -270,6 +318,8 @@ function getFileNameWithExtension(
 }
 
 export default function StorageModule() {
+  const homeSearch = useHomeModuleSearch('archivo');
+  const { pendingHit, consumePendingHit } = useHomeSearch();
   const [items, setItems] = useState<WebStorageItem[]>([]);
   const [categories, setCategories] = useState<
     StorageCategory[]
@@ -328,6 +378,14 @@ export default function StorageModule() {
   const [selectedItem, setSelectedItem] =
     useState<WebStorageItem | null>(null);
 
+  useEffect(() => {
+    if (pendingHit?.kind !== 'archivo') return;
+    const match = items.find((item) => item.id === pendingHit.id);
+    if (!match) return;
+    setSelectedItem(match);
+    consumePendingHit();
+  }, [consumePendingHit, items, pendingHit]);
+
   const [shareItem, setShareItem] =
     useState<WebStorageItem | null>(null);
 
@@ -335,6 +393,12 @@ export default function StorageModule() {
 
   const [isSubmitting, setIsSubmitting] =
     useState(false);
+
+  const [sortBy, setSortBy] = useState<'date' | 'name' | 'size' | 'type'>('date');
+  const [trashedItems, setTrashedItems] = useState<WebStorageItem[]>([]);
+  const [sharedItems, setSharedItems] = useState<WebStorageItem[]>([]);
+  const [pinTargetItem, setPinTargetItem] = useState<WebStorageItem | null>(null);
+  const [pinPurpose, setPinPurpose] = useState<'open' | 'download' | 'unprotect'>('open');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -369,20 +433,32 @@ export default function StorageModule() {
       }
 
       try {
+        const protectedSet = readProtectedStorageIds();
         const [
           summaryResponse,
           foldersResponse,
           filesResponse,
+          trashedResponse,
+          sharedResponse,
           tagsResponse,
         ] = await Promise.all([
           getCurrentWebStorageSummary(),
           getCurrentWebStorageFolders({}),
           getCurrentWebStorageFiles({
             status: 'ready',
-            scope: 'recent',
+            scope: 'all',
             limit: 100,
             offset: 0,
           }),
+          getCurrentWebStorageFiles({
+            status: 'trashed',
+            limit: 100,
+            offset: 0,
+          }).catch(() => ({ files: [] as StorageFile[], count: 0, limit: 100, offset: 0 })),
+          getCurrentWebReceivedStorageShares({
+            limit: 100,
+            offset: 0,
+          }).catch(() => ({ shares: [], count: 0, limit: 100, offset: 0 })),
           getCurrentWebStorageTags(),
         ]);
 
@@ -419,21 +495,44 @@ export default function StorageModule() {
             mapFolderToItem(
               folder,
               folderCounts.get(folder.id) || 0,
+              protectedSet.has(folder.id),
             ),
           ),
           ...filesResponse.files.map((file) =>
             mapFileToItem(
               file,
               tagIdsByFileId.get(file.id) || [],
+              protectedSet.has(file.id),
             ),
           ),
         ];
+
+        const nextTrashed = (trashedResponse.files || []).map((file) => ({
+          ...mapFileToItem(file, [], false),
+          isTrashed: true,
+        }));
+
+        const nextShared: WebStorageItem[] = (sharedResponse.shares || [])
+          .filter((s) => Boolean(s.file) && !s.revoked_at && !s.hidden_at)
+          .map((share) => {
+            const file = share.file!;
+            const senderName = [share.shared_by?.first_name, share.shared_by?.last_name]
+              .filter(Boolean)
+              .join(' ') || 'Contacto';
+            return {
+              ...mapFileToItem(file, [], false),
+              shareId: share.id,
+              sharedByName: senderName,
+            };
+          });
 
         setSummary(summaryResponse.storage);
         setCategories(
           tagsResponse.tags.map(mapTagToCategory),
         );
         setItems(nextItems);
+        setTrashedItems(nextTrashed);
+        setSharedItems(nextShared);
 
         setSelectedItem((currentItem) => {
           if (!currentItem) {
@@ -476,7 +575,7 @@ export default function StorageModule() {
     setSelectedItem(null);
   };
 
-  const openItemContent = (
+  const openItemContentImmediate = (
     item: WebStorageItem,
   ) => {
     if (item.type === 'folder') {
@@ -495,54 +594,111 @@ export default function StorageModule() {
     setSelectedItem(item);
   };
 
+  const openItemContent = (
+    item: WebStorageItem,
+  ) => {
+    if (item.isProtected) {
+      setPinPurpose('open');
+      setPinTargetItem(item);
+      return;
+    }
+    openItemContentImmediate(item);
+  };
+
   const filteredItems = useMemo(
-    () => items.filter((item) => {
-      if (
-        activeCategoryId
-        && !item.categoryIds?.includes(
-          activeCategoryId,
-        )
-      ) {
-        return false;
-      }
+    () => {
+      const basePool =
+        filter === 'trash'
+          ? trashedItems
+          : filter === 'shared'
+            ? sharedItems
+            : items;
 
-      if (filter === 'all') {
-        return item.parentId === currentFolderId;
-      }
+      const list = basePool
+        .filter((item) => {
+          if (filter === 'trash' || filter === 'shared') {
+            return true;
+          }
 
-      if (filter === 'recent') {
-        return (
-          item.date.includes('Hoy')
-          || item.date.includes('Ayer')
-        );
-      }
+          if (
+            activeCategoryId
+            && !item.categoryIds?.includes(
+              activeCategoryId,
+            )
+          ) {
+            return false;
+          }
 
-      if (filter === 'docs') {
-        return (
-          item.type === 'pdf'
-          || item.type === 'doc'
-          || item.type === 'sheet'
-        );
-      }
+          if (filter === 'all') {
+            if (homeSearch.hasActiveQuery) return true;
+            return item.parentId === currentFolderId;
+          }
 
-      if (filter === 'media') {
-        return (
-          item.type === 'image'
-          || item.type === 'video'
-        );
-      }
+          if (filter === 'recent') {
+            if (item.type === 'folder') return false;
+            if (item.updatedAtIso) {
+              const diffMs = Date.now() - new Date(item.updatedAtIso).getTime();
+              return diffMs <= 7 * 24 * 60 * 60 * 1000;
+            }
+            return (
+              item.date.includes('Hoy')
+              || item.date.includes('Ayer')
+            );
+          }
 
-      if (filter === 'protected') {
-        return item.isProtected;
-      }
+          if (filter === 'docs') {
+            return (
+              item.type === 'pdf'
+              || item.type === 'doc'
+              || item.type === 'sheet'
+            );
+          }
 
-      return true;
-    }),
+          if (filter === 'media') {
+            return (
+              item.type === 'image'
+              || item.type === 'video'
+              || item.type === 'audio'
+            );
+          }
+
+          if (filter === 'protected') {
+            return Boolean(item.isProtected);
+          }
+
+          return true;
+        })
+        .filter((item) => (
+          !homeSearch.hasActiveQuery
+          || homeSearch.matchesQuery(item.name)
+        ));
+
+      return [...list].sort((a, b) => {
+        if (a.type === 'folder' && b.type !== 'folder') return -1;
+        if (a.type !== 'folder' && b.type === 'folder') return 1;
+        if (sortBy === 'name') {
+          return a.name.localeCompare(b.name, 'es');
+        }
+        if (sortBy === 'size') {
+          return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+        }
+        if (sortBy === 'type') {
+          return a.type.localeCompare(b.type, 'es');
+        }
+        const tA = a.updatedAtIso ? new Date(a.updatedAtIso).getTime() : 0;
+        const tB = b.updatedAtIso ? new Date(b.updatedAtIso).getTime() : 0;
+        return tB - tA;
+      });
+    },
     [
       activeCategoryId,
       currentFolderId,
       filter,
+      homeSearch,
       items,
+      sharedItems,
+      sortBy,
+      trashedItems,
     ],
   );
 
@@ -605,6 +761,42 @@ export default function StorageModule() {
         error instanceof Error
           ? error.message
           : 'No fue posible crear la categoría.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteCategory = async (
+    category: StorageCategory,
+  ) => {
+    if (category.isDefault) {
+      return;
+    }
+
+    const confirmed = await confirmAction(
+      `¿Deseas eliminar la etiqueta “${category.name}”?`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      await deleteCurrentWebStorageTag(category.id);
+
+      if (activeCategoryId === category.id) {
+        setActiveCategoryId(null);
+      }
+
+      await loadStorage(true);
+      showSuccess('Etiqueta eliminada.');
+    } catch (error) {
+      showError(
+        error instanceof Error
+          ? error.message
+          : 'No fue posible eliminar la etiqueta.',
       );
     } finally {
       setIsSubmitting(false);
@@ -770,14 +962,53 @@ export default function StorageModule() {
   const handleTrash = async (
     item: WebStorageItem,
   ) => {
-    if (item.type === 'folder') {
-      showError(
-        'La eliminación de carpetas todavía no está disponible desde la vista web.',
+    if (item.shareId) {
+      const confirmed = await confirmAction(
+        `¿Ocultar “${item.name}” de tus archivos compartidos?`,
       );
+      if (!confirmed) return;
+      try {
+        setIsSubmitting(true);
+        await hideCurrentWebReceivedStorageShare(item.shareId);
+        setSelectedItem(null);
+        await loadStorage(true);
+        showSuccess('Archivo compartido ocultado.');
+      } catch (error) {
+        showError(
+          error instanceof Error
+            ? error.message
+            : 'No fue posible ocultar el archivo compartido.',
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
       return;
     }
 
-    const confirmed = window.confirm(
+    if (item.type === 'folder') {
+      const confirmed = await confirmAction(
+        `¿Deseas eliminar la carpeta “${item.name}”?`,
+      );
+      if (!confirmed) return;
+      try {
+        setIsSubmitting(true);
+        await deleteCurrentWebStorageFolder(item.id);
+        setSelectedItem(null);
+        await loadStorage(true);
+        showSuccess('Carpeta eliminada correctamente.');
+      } catch (error) {
+        showError(
+          error instanceof Error
+            ? error.message
+            : 'No fue posible eliminar la carpeta.',
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    const confirmed = await confirmAction(
       `¿Deseas mover “${item.name}” a la papelera?`,
     );
 
@@ -807,7 +1038,76 @@ export default function StorageModule() {
     }
   };
 
-  const handleDownload = async (
+  const handleRestoreFile = async (item: WebStorageItem) => {
+    if (item.type === 'folder') return;
+    try {
+      setIsSubmitting(true);
+      await restoreCurrentWebStorageFile(item.id);
+      setSelectedItem(null);
+      await loadStorage(true);
+      showSuccess('Archivo restaurado correctamente.');
+    } catch (error) {
+      showError(
+        error instanceof Error
+          ? error.message
+          : 'No fue posible restaurar el archivo.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePermanentlyDeleteFile = async (item: WebStorageItem) => {
+    if (item.type === 'folder') return;
+    if (!await confirmAction(`¿Eliminar “${item.name}” permanentemente? Esta acción no se puede deshacer.`)) {
+      return;
+    }
+    try {
+      setIsSubmitting(true);
+      await permanentlyDeleteCurrentWebStorageFile(item.id);
+      setSelectedItem(null);
+      await loadStorage(true);
+      showSuccess('Archivo eliminado permanentemente.');
+    } catch (error) {
+      showError(
+        error instanceof Error
+          ? error.message
+          : 'No fue posible eliminar el archivo permanentemente.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleToggleProtection = async (item: WebStorageItem) => {
+    if (item.isProtected) {
+      setPinPurpose('unprotect');
+      setPinTargetItem(item);
+      return;
+    }
+    try {
+      const auth = await getWebAuth();
+      const status = await getAccountSecurityPinStatus(auth);
+      if (!status.configured) {
+        showError('Configura primero un PIN en Seguridad para proteger archivos.');
+        return;
+      }
+      const nextSet = readProtectedStorageIds();
+      nextSet.add(item.id);
+      writeProtectedStorageIds(nextSet);
+      setItems((prev) =>
+        prev.map((it) => (it.id === item.id ? { ...it, isProtected: true } : it)),
+      );
+      if (selectedItem?.id === item.id) {
+        setSelectedItem(null);
+      }
+      showSuccess(`“${item.name}” ahora está protegido con PIN.`);
+    } catch {
+      showError('No fue posible verificar el estado de tu PIN de seguridad.');
+    }
+  };
+
+  const handleDownloadImmediate = async (
     item: WebStorageItem,
   ) => {
     if (item.type === 'folder') {
@@ -833,6 +1133,17 @@ export default function StorageModule() {
           : 'No fue posible preparar la descarga.',
       );
     }
+  };
+
+  const handleDownload = async (
+    item: WebStorageItem,
+  ) => {
+    if (item.isProtected) {
+      setPinPurpose('download');
+      setPinTargetItem(item);
+      return;
+    }
+    await handleDownloadImmediate(item);
   };
 
   const handleUploadClick = (
@@ -914,27 +1225,32 @@ export default function StorageModule() {
   };
 
   return (
-    <div className="relative flex min-h-full select-none bg-white">
+    <div className="relative flex h-full min-h-0 select-none overflow-hidden bg-white">
       <StorageOptionsBar
         filter={filter}
         onSelectFilter={setFilter}
       />
 
-      <div className="flex w-[380px] shrink-0 flex-col border-r border-neutral-200 bg-white lg:w-[420px]">
-        <div className="space-y-3 border-b border-neutral-100 p-3.5">
+      <div
+        className={`${
+          selectedItem ? 'hidden md:flex' : 'flex'
+        } h-full min-h-0 w-full shrink-0 flex-col overflow-hidden border-r border-neutral-200 bg-white md:w-[320px] lg:w-[400px]`}
+      >
+        <div className="shrink-0 space-y-3 border-b border-neutral-100 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h1 className="truncate text-base font-semibold text-neutral-900">
               Almacenamiento
             </h1>
 
             <div className="relative flex shrink-0 items-center gap-1.5">
+              <ModuleNotificationBell moduleId="storage" placement="header" />
               <div className="flex items-center rounded-xl border border-neutral-200/60 bg-neutral-100 p-0.5">
                 <button
                   type="button"
                   onClick={() => setViewMode('list')}
                   className={`rounded-lg p-1.5 transition-colors ${
                     viewMode === 'list'
-                      ? 'bg-white text-brand-primary shadow-xs'
+                      ? 'bg-white text-brand-primary shadow-sm'
                       : 'text-neutral-500'
                   }`}
                   title="Vista en lista"
@@ -947,7 +1263,7 @@ export default function StorageModule() {
                   onClick={() => setViewMode('grid')}
                   className={`rounded-lg p-1.5 transition-colors ${
                     viewMode === 'grid'
-                      ? 'bg-white text-brand-primary shadow-xs'
+                      ? 'bg-white text-brand-primary shadow-sm'
                       : 'text-neutral-500'
                   }`}
                   title="Vista en cuadrícula"
@@ -962,15 +1278,11 @@ export default function StorageModule() {
                   setCreateMenuOpen((current) => !current)
                 }
                 disabled={isSubmitting}
-                className="flex h-8 items-center gap-1 rounded-full bg-brand-primary px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-dark disabled:bg-neutral-300"
+                className="flex h-8 items-center gap-1 rounded-full bg-brand-primary px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-dark disabled:bg-neutral-300"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Subir</span>
               </button>
-
-              <div className="flex h-8 items-center justify-center">
-                <ModuleNotificationBell moduleId="storage" />
-              </div>
 
               <StorageCreateMenu
                 visible={createMenuOpen}
@@ -987,13 +1299,35 @@ export default function StorageModule() {
                 onUploadVideo={() =>
                   handleUploadClick('video/*')
                 }
-                onScanDocument={() =>
-                  showError(
-                    'El escáner de documentos está disponible únicamente en la app móvil.',
-                  )
-                }
               />
             </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] lg:hidden">
+            {(
+              [
+                { id: 'all', label: 'Todos' },
+                { id: 'recent', label: 'Recientes' },
+                { id: 'docs', label: 'Documentos' },
+                { id: 'media', label: 'Multimedia' },
+                { id: 'shared', label: 'Compartidos' },
+                { id: 'protected', label: 'Protegidos' },
+                { id: 'trash', label: 'Papelera' },
+              ] satisfies readonly { id: StorageFilter; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilter(item.id)}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                  filter === item.id
+                    ? 'bg-brand-primary text-white'
+                    : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
           <input
@@ -1051,19 +1385,23 @@ export default function StorageModule() {
             </div>
           </div>
 
-          <StorageBreadcrumbs
-            pathStack={pathStack}
-            onNavigate={handleNavigateBreadcrumb}
-          />
-
-          <StorageCategoryChips
-            categories={categories}
-            activeCategoryId={activeCategoryId}
-            onChange={setActiveCategoryId}
-            onCreate={() =>
-              setCreateCategoryOpen(true)
-            }
-          />
+          <div className="flex items-center gap-2 overflow-x-auto border-b border-neutral-100 pb-2">
+            <StorageBreadcrumbs
+              pathStack={pathStack}
+              onNavigate={handleNavigateBreadcrumb}
+            />
+            <StorageCategoryChips
+              categories={categories}
+              activeCategoryId={activeCategoryId}
+              onChange={setActiveCategoryId}
+              onCreate={() =>
+                setCreateCategoryOpen(true)
+              }
+              onDelete={(category) => {
+                void handleDeleteCategory(category);
+              }}
+            />
+          </div>
 
           {errorMessage && (
             <div className="flex items-start justify-between gap-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2">
@@ -1098,29 +1436,43 @@ export default function StorageModule() {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 pb-24">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <span className="text-[11px] font-normal text-neutral-500">
               {loading
                 ? 'Cargando archivos...'
                 : `${filteredItems.length} elemento(s)`}
             </span>
 
-            <button
-              type="button"
-              onClick={() => {
-                void loadStorage(true);
-              }}
-              disabled={refreshing || isSubmitting}
-              className="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-brand-primary disabled:opacity-50"
-              title="Actualizar"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${
-                  refreshing ? 'animate-spin' : ''
-                }`}
-              />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'date' | 'name' | 'size' | 'type')}
+                className="h-7 rounded-lg border border-neutral-200 bg-neutral-50 px-2 text-[11px] text-neutral-700 outline-none focus:border-brand-primary"
+                aria-label="Ordenar archivos"
+              >
+                <option value="date">Orden: Fecha</option>
+                <option value="name">Orden: Nombre</option>
+                <option value="size">Orden: Tamaño</option>
+                <option value="type">Orden: Tipo</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void loadStorage(true);
+                }}
+                disabled={refreshing || isSubmitting}
+                className="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-brand-primary disabled:opacity-50"
+                title="Actualizar"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    refreshing ? 'animate-spin' : ''
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           {loading ? (
@@ -1135,9 +1487,20 @@ export default function StorageModule() {
           ) : filteredItems.length === 0 ? (
             <div className="space-y-2 py-16 text-center text-neutral-400">
               <FolderOpen className="mx-auto h-10 w-10 text-neutral-300" />
-              <p className="text-xs font-normal">
-                Carpeta o categoría vacía
-              </p>
+              {homeSearch.hasActiveQuery ? (
+                <>
+                  <p className="text-sm font-semibold text-[#432064]">
+                    {homeSearchEmptyCopy(homeSearch.query).title}
+                  </p>
+                  <p className="text-xs text-[#786593]">
+                    {homeSearchEmptyCopy(homeSearch.query).description}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs font-normal">
+                  Carpeta o categoría vacía
+                </p>
+              )}
             </div>
           ) : (
             <div
@@ -1149,7 +1512,7 @@ export default function StorageModule() {
             >
               {filteredItems.map((item) => (
                 <StorageRow
-                  key={item.id}
+                  key={`${item.id}-${item.shareId || ''}`}
                   item={item}
                   isSelected={
                     selectedItem?.id === item.id
@@ -1173,12 +1536,16 @@ export default function StorageModule() {
                     void handleDownload(nextItem);
                   }}
                   onToggleProtection={(nextItem) => {
-                    showError(
-                      `La protección con PIN de “${nextItem.name}” se implementará más adelante.`,
-                    );
+                    void handleToggleProtection(nextItem);
                   }}
                   onDelete={(nextItem) => {
                     void handleTrash(nextItem);
+                  }}
+                  onRestore={(nextItem) => {
+                    void handleRestoreFile(nextItem);
+                  }}
+                  onPermanentDelete={(nextItem) => {
+                    void handlePermanentlyDeleteFile(nextItem);
                   }}
                   onAssignCategory={(nextItem) => {
                     if (nextItem.type === 'folder') {
@@ -1197,7 +1564,11 @@ export default function StorageModule() {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={`${
+          selectedItem ? 'flex' : 'hidden md:flex'
+        } min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}
+      >
         {selectedItem ? (
           <StoragePreview
             key={selectedItem.id}
@@ -1292,9 +1663,46 @@ export default function StorageModule() {
         }}
         onShare={handleShare}
       />
+
+      <PinLockModal
+        visible={Boolean(pinTargetItem)}
+        itemName={pinTargetItem?.name}
+        onClose={() => setPinTargetItem(null)}
+        onSuccess={() => {
+          const target = pinTargetItem;
+          setPinTargetItem(null);
+          if (!target) return;
+          if (pinPurpose === 'unprotect') {
+            const nextSet = readProtectedStorageIds();
+            nextSet.delete(target.id);
+            writeProtectedStorageIds(nextSet);
+            setItems((prev) =>
+              prev.map((it) => (it.id === target.id ? { ...it, isProtected: false } : it)),
+            );
+            showSuccess(`Se quitó la protección con PIN de “${target.name}”.`);
+            return;
+          }
+          if (pinPurpose === 'download') {
+            void handleDownloadImmediate(target);
+            return;
+          }
+          openItemContentImmediate(target);
+        }}
+      />
     </div>
   );
 }
+
+const STORAGE_CATEGORY_COLORS = [
+  '#7C3AED',
+  '#2563EB',
+  '#0891B2',
+  '#059669',
+  '#CA8A04',
+  '#EA580C',
+  '#DC2626',
+  '#DB2777',
+];
 
 function CreateWebCategoryModal({
   submitting,
@@ -1308,6 +1716,7 @@ function CreateWebCategoryModal({
   ) => Promise<void>;
 }) {
   const [name, setName] = useState('');
+  const [color, setColor] = useState(STORAGE_CATEGORY_COLORS[0]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1331,6 +1740,23 @@ function CreateWebCategoryModal({
           className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-xs outline-none focus:border-brand-primary disabled:bg-neutral-100"
         />
 
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium text-neutral-500">Color</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {STORAGE_CATEGORY_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setColor(c)}
+                className={`h-6 w-6 rounded-full transition-transform ${
+                  color === c ? 'scale-110 ring-2 ring-neutral-700 ring-offset-1' : ''
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+        </div>
+
         <div className="flex gap-2">
           <button
             type="button"
@@ -1349,7 +1775,7 @@ function CreateWebCategoryModal({
                 id: '',
                 name: name.trim(),
                 icon: 'Tag',
-                color: '#F3E8FF',
+                color,
               });
             }}
             className="h-9 flex-1 rounded-full bg-brand-primary text-xs font-semibold text-white disabled:bg-neutral-300"

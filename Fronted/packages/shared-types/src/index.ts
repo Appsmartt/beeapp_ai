@@ -107,6 +107,7 @@ export interface AuthenticatedUser {
 
 export interface LoginUserResponse {
   message: string;
+  phone_to_verify?: string | null;
   session: SupabaseAuthSession;
   user: AuthenticatedUser & {
     first_name?: string;
@@ -168,11 +169,23 @@ export type ProfileVerificationStatus =
   | 'verificado'
   | 'rechazado';
 
+export interface ProfileVerificationDocument {
+  file_id: string;
+  name: string;
+  mime_type?: string | null;
+  doc_type?: string | null;
+}
+
 export interface ProfileVerificationRequest {
-  submitted_at: string;
+  submitted_at?: string | null;
   status: ProfileVerificationStatus;
-  pending_requirements: string[];
+  pending_requirements?: string[];
   document_file_id?: string | null;
+  documents?: ProfileVerificationDocument[];
+  note?: string | null;
+  review_reason?: string | null;
+  reviewed_at?: string | null;
+  cancelled_at?: string | null;
 }
 
 export interface CurrentUserProfile
@@ -181,6 +194,8 @@ export interface CurrentUserProfile
   avatar_file_id: string | null;
   avatar_url?: string | null;
   verification_status?: ProfileVerificationStatus | null;
+  network_visibility?: string | null;
+  is_public?: boolean;
   created_at?: string | null;
   settings?: {
     verification_request?: ProfileVerificationRequest | null;
@@ -222,6 +237,11 @@ export interface RemoveProfileAvatarResponse {
   profile: CurrentUserProfile;
 }
 
+export interface SubmitProfileVerificationPayload {
+  documents: ProfileVerificationDocument[];
+  note?: string | null;
+}
+
 export interface SubmitProfileVerificationResponse {
   message: string;
   profile: CurrentUserProfile;
@@ -250,10 +270,16 @@ export interface CreateQrLoginChallengePayload {
 export interface ActivateWebSessionPayload {
   challenge_token: string;
   browser_nonce: string;
+  phone_code?: string;
 }
+
+export type ActivateWebSessionResult =
+  | { status: 'SIGNED_IN' }
+  | { status: 'PHONE_OTP_REQUIRED'; phone_hint: string };
 
 export interface QrLoginChallengeResponse {
   challenge_token: string;
+  browser_nonce?: string;
   expires_at: string;
 }
 
@@ -965,6 +991,7 @@ export interface NoteShare {
   updated_at: string;
   note?: Note;
   shared_by?: NoteShareProfile | null;
+  shared_with?: NoteShareProfile | null;
 }
 
 
@@ -1173,6 +1200,22 @@ export interface GetReceivedNoteSharesResponse {
 }
 
 
+export interface GetSentNoteSharesResponse {
+  shares: NoteShare[];
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+
+export interface GetNoteOutgoingSharesResponse {
+  shares: NoteShare[];
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+
 export interface GetSharedNoteResponse {
   note: Note;
   share: NoteShare;
@@ -1240,6 +1283,7 @@ export interface Calendar {
   is_default: boolean;
   is_archived: boolean;
   timezone: string;
+  integration_id: string | null;
   created_at: string;
   updated_at: string;
   share_permission: CalendarSharePermission;
@@ -2121,6 +2165,8 @@ export interface MailSyncRun {
 }
 
 export interface MailSyncIntegrationResult {
+  in_progress?: boolean;
+  has_more?: boolean;
   integration_id: string;
   provider: MailProvider;
   sync_run: MailSyncRun;
@@ -2348,6 +2394,7 @@ export interface StatusFollowDiscoverItem {
   display_name: string;
   avatar_file_id: string | null;
   avatar_url: string | null;
+  occupation?: string | null;
   follow_id: string | null;
   follow_state: StatusFollowState | null;
 }
@@ -2713,6 +2760,7 @@ export interface ChatConversation {
   } | null;
   id: string;
   conversation_type: ChatConversationType;
+  business_id?: string | null;
   name: string | null;
   description?: string | null;
   avatar_url?: string | null;
@@ -3001,6 +3049,11 @@ export interface AssistantPermissions {
   send_messages: boolean;
 }
 
+export interface AssistantAutoReplyEntitlements {
+  chat_auto_reply_personal: boolean;
+  chat_auto_reply_business: boolean;
+}
+
 export interface AssistantSettings {
   user_id: string;
   name: string;
@@ -3014,19 +3067,61 @@ export interface AssistantSettings {
   inbox_pinned?: boolean;
   /** Si las notificaciones del asistente en inbox están silenciadas. */
   inbox_muted?: boolean;
+  /** Auto-respuesta global en chats personales 1-a-1 (direct). */
+  auto_reply_personal_enabled?: boolean;
+  /** Auto-respuesta global en chats de negocios propios (business). */
+  auto_reply_business_enabled?: boolean;
+  /** Instrucciones personalizadas del usuario para chats personales 1-a-1. */
+  auto_reply_personal_prompt?: string;
+  /** Minutos de pausa automática cuando el humano responde manualmente en un chat. */
+  auto_reply_pause_minutes?: number;
+  /** Permisos efectivos otorgados por el plan y/o overrides del Superadmin (solo lectura). */
+  entitlements?: AssistantAutoReplyEntitlements;
   language: string;
   updated_at: string | null;
+}
+
+export type ConversationAiAutoReplyScope = 'personal' | 'business';
+
+export interface ConversationAiAutoReplyState {
+  conversation_id: string;
+  supported: boolean;
+  scope: ConversationAiAutoReplyScope | null;
+  business_id?: string | null;
+  entitled: boolean;
+  global_enabled: boolean;
+  business_enabled: boolean;
+  conversation_override: boolean | null;
+  effective_enabled: boolean;
+  paused_until: string | null;
+  pause_minutes: number;
+}
+
+export interface UpdateConversationAiAutoReplyPayload {
+  enabled?: boolean | null;
+  resume?: boolean;
+  clear_override?: boolean;
+}
+
+export interface AssistantCardDetail {
+  label: string;
+  value: string;
 }
 
 export interface AssistantCard {
   type: string;
   action_id?: string;
   action?: string;
+  tool?: string;
   title?: string;
   summary?: string;
+  details?: AssistantCardDetail[];
   content?: string;
   conversation_id?: string;
   business_id?: string;
+  effect?: string;
+  pinned?: boolean;
+  archived?: boolean;
   items?: Array<Record<string, unknown>>;
   [key: string]: unknown;
 }

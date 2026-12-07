@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { confirmAction } from '@/components/AppDialogs';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FolderOpen,
   Grid2x2,
   List,
   Loader2,
+  Plus,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -19,12 +22,19 @@ import NotesSidebar from './NotesSidebar';
 import NotesListPanel from './NotesListPanel';
 import NoteEdit from './NoteEdit';
 import CreateNoteModal from './CreateNoteModal';
+import NoteShareModal from './NoteShareModal';
 import {
   EMPTY_NOTE_CONTENT,
   cloneTemplateContent,
+  getNotePreview,
   type NotesViewId,
 } from './notesWebTypes';
 import { webNotesApi } from './webNotesApi';
+import {
+  normalizeHomeSearchText,
+  useHomeModuleSearch,
+  useHomeSearch,
+} from '@/components/client/home/HomeSearchContext';
 
 type ViewMode = 'list' | 'grid';
 
@@ -69,6 +79,8 @@ function sortNotes(notes: Note[]): Note[] {
 }
 
 export default function NotesModule() {
+  const homeSearch = useHomeModuleSearch('nota');
+  const { pendingHit, consumePendingHit } = useHomeSearch();
   const [notes, setNotes] = useState<Note[]>([]);
   const [folders, setFolders] = useState<NoteFolder[]>([]);
   const [tags, setTags] = useState<NoteTag[]>([]);
@@ -84,6 +96,9 @@ export default function NotesModule() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isCreatingNote, setIsCreatingNote] = useState(false);
   const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
+  const [sharedNotes, setSharedNotes] = useState<Note[]>([]);
+  const [shareModalNote, setShareModalNote] = useState<Note | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const loadTagsForNotes = async (items: Note[]) => {
     const entries = await Promise.all(
@@ -117,6 +132,7 @@ export default function NotesModule() {
         foldersResponse,
         tagsResponse,
         templatesResponse,
+        receivedSharesResponse,
       ] = await Promise.all([
         webNotesApi.getNotes({
           deleted: false,
@@ -138,7 +154,25 @@ export default function NotesModule() {
         webNotesApi.getFolders(),
         webNotesApi.getTags(),
         webNotesApi.getTemplates(),
+        webNotesApi.getReceivedShares().catch(() => ({ shares: [] })),
       ]);
+
+      const activeReceivedShares = (receivedSharesResponse.shares || []).filter(
+        (s) => !s.revoked_at && !s.hidden_at,
+      );
+      const fetchedSharedNotes = await Promise.all(
+        activeReceivedShares.map(async (share) => {
+          if (share.note) return share.note;
+          try {
+            const res = await webNotesApi.getSharedNote(share.note_id);
+            return res.note;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const validSharedNotes = fetchedSharedNotes.filter((n): n is Note => Boolean(n));
+      setSharedNotes(validSharedNotes);
 
       const uniqueNotes = new Map<string, Note>();
 
@@ -176,12 +210,15 @@ export default function NotesModule() {
   }, []);
 
   const selectedNote = useMemo(
-    () => notes.find((note) => note.id === selectedNoteId) ?? null,
-    [notes, selectedNoteId],
+    () =>
+      notes.find((note) => note.id === selectedNoteId) ??
+      sharedNotes.find((note) => note.id === selectedNoteId) ??
+      null,
+    [notes, sharedNotes, selectedNoteId],
   );
 
   const visibleNotes = useMemo(() => {
-    let result = [...notes];
+    let result = activeView === 'shared' ? [...sharedNotes] : [...notes];
 
     if (activeView === 'all') {
       result = result.filter(
@@ -211,10 +248,6 @@ export default function NotesModule() {
       result = result.filter((note) => !!note.deleted_at);
     }
 
-    if (activeView === 'shared') {
-      result = [];
-    }
-
     if (activeView.startsWith('folder:')) {
       const folderId = activeView.slice('folder:'.length);
       result = result.filter(
@@ -235,24 +268,44 @@ export default function NotesModule() {
       );
     }
 
-    const normalizedSearch = search.trim().toLocaleLowerCase();
+    const moduleSearch = homeSearch.active ? homeSearch.query : '';
+    const normalizedSearch = normalizeHomeSearchText(moduleSearch || search);
 
     if (normalizedSearch) {
       result = result.filter((note) => {
-        const title = (note.title || '').toLocaleLowerCase();
+        const title = normalizeHomeSearchText(note.title || '');
+        const snippet = normalizeHomeSearchText(getNotePreview(note));
         const noteTags = tagsByNote[note.id] ?? [];
 
         return (
           title.includes(normalizedSearch) ||
+          snippet.includes(normalizedSearch) ||
           noteTags.some((tag) =>
-            tag.name.toLocaleLowerCase().includes(normalizedSearch),
+            normalizeHomeSearchText(tag.name).includes(normalizedSearch),
           )
         );
       });
     }
 
     return sortNotes(result);
-  }, [activeView, notes, search, tagsByNote]);
+  }, [activeView, homeSearch.active, homeSearch.query, notes, search, sharedNotes, tagsByNote]);
+
+  const prevHomeSearchActiveRef = useRef(homeSearch.active);
+  useEffect(() => {
+    if (homeSearch.active) {
+      prevHomeSearchActiveRef.current = true;
+      setSearch(homeSearch.query);
+    } else if (prevHomeSearchActiveRef.current) {
+      prevHomeSearchActiveRef.current = false;
+      setSearch('');
+    }
+  }, [homeSearch.active, homeSearch.query]);
+
+  useEffect(() => {
+    if (pendingHit?.kind !== 'nota') return;
+    setSelectedNoteId(pendingHit.id);
+    consumePendingHit();
+  }, [consumePendingHit, pendingHit]);
 
   const systemCounts = useMemo(
     () => ({
@@ -268,9 +321,9 @@ export default function NotesModule() {
       archived: notes.filter((note) => !note.deleted_at && note.is_archived)
         .length,
       trash: notes.filter((note) => !!note.deleted_at).length,
-      shared: 0,
+      shared: sharedNotes.length,
     }),
-    [notes],
+    [notes, sharedNotes.length],
   );
 
   const folderCounts = useMemo(
@@ -486,6 +539,11 @@ export default function NotesModule() {
   };
 
   const handlePermanentlyDelete = async (note: Note) => {
+    const confirmed = await confirmAction(
+      '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
+    );
+    if (!confirmed) return;
+
     try {
       await webNotesApi.permanentlyDeleteNote(note.id);
       setNotes((current) => current.filter((item) => item.id !== note.id));
@@ -501,9 +559,12 @@ export default function NotesModule() {
     }
   };
 
-  const handleCreateFolder = async (name: string) => {
+  const handleCreateFolder = async (name: string, parentId?: string | null) => {
     try {
-      const response = await webNotesApi.createFolder({ name });
+      const response = await webNotesApi.createFolder({
+        name,
+        parent_id: parentId ?? null,
+      });
       setFolders((current) => [...current, response.folder]);
     } catch (folderError) {
       console.error('No se pudo crear la carpeta', folderError);
@@ -548,11 +609,11 @@ export default function NotesModule() {
     }
   };
 
-  const handleCreateTag = async (name: string) => {
+  const handleCreateTag = async (name: string, color?: string) => {
     try {
       const response = await webNotesApi.createTag({
         name,
-        color: '#7C3AED',
+        color: color || '#7C3AED',
         icon: 'tag',
       });
 
@@ -564,9 +625,12 @@ export default function NotesModule() {
     }
   };
 
-  const handleRenameTag = async (tag: NoteTag, name: string) => {
+  const handleRenameTag = async (tag: NoteTag, name: string, color?: string) => {
     try {
-      const response = await webNotesApi.updateTag(tag.id, { name });
+      const response = await webNotesApi.updateTag(tag.id, {
+        name,
+        ...(color ? { color } : {}),
+      });
 
       setTags((current) =>
         current.map((item) => (item.id === tag.id ? response.tag : item)),
@@ -615,15 +679,20 @@ export default function NotesModule() {
   const isTrashView = activeView === 'trash';
 
   return (
-    <div className="min-h-full bg-white flex relative">
+    <div className="relative flex h-full min-h-0 overflow-hidden bg-white">
       <NotesSidebar
         activeView={activeView}
+        mobileOpen={sidebarOpen}
+        onMobileClose={() => setSidebarOpen(false)}
         folders={folders}
         tags={tags}
         folderCounts={folderCounts}
         tagCounts={tagCounts}
         systemCounts={systemCounts}
-        onSelectView={handleSelectView}
+        onSelectView={(nextView) => {
+          handleSelectView(nextView);
+          setSidebarOpen(false);
+        }}
         onCreateNote={() => setIsCreateModalOpen(true)}
         onCreateFolder={handleCreateFolder}
         onRenameFolder={handleRenameFolder}
@@ -633,20 +702,44 @@ export default function NotesModule() {
         onDeleteTag={handleDeleteTag}
       />
 
-      <section className="w-[390px] xl:w-[440px] shrink-0 border-r border-neutral-200 bg-white flex flex-col">
-        <header className="px-4 pt-4 pb-3 border-b border-neutral-100">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-base font-semibold text-neutral-900 truncate">
-                {title}
-              </h1>
-              <p className="text-xs text-neutral-500 mt-0.5">
-                {visibleNotes.length}{' '}
-                {visibleNotes.length === 1 ? 'nota' : 'notas'}
-              </p>
+      <section
+        className={`${
+          selectedNote ? 'hidden md:flex' : 'flex'
+        } min-h-0 w-full shrink-0 flex-col border-r border-neutral-200 bg-white md:w-[300px] lg:w-[360px] xl:w-[440px]`}
+      >
+        <header className="border-b border-neutral-100 px-3.5 pt-3.5 pb-3 sm:px-4 sm:pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Abrir carpetas y etiquetas"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 lg:hidden"
+              >
+                <FolderOpen className="h-4 w-4 text-brand-primary" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-semibold text-neutral-900">
+                  {title}
+                </h1>
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  {visibleNotes.length}{' '}
+                  {visibleNotes.length === 1 ? 'nota' : 'notas'}
+                </p>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(true)}
+                aria-label="Nueva nota"
+                title="Nueva nota"
+                className="flex h-9 items-center gap-1 rounded-xl bg-brand-primary px-2.5 text-xs font-semibold text-white hover:bg-brand-dark lg:hidden"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Nueva</span>
+              </button>
               <ModuleNotificationBell moduleId="notes" placement="header" />
 
               <button
@@ -704,7 +797,7 @@ export default function NotesModule() {
           </label>
         </header>
 
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto pb-24">
           {isLoading ? (
             <div className="h-full min-h-[280px] flex items-center justify-center">
               <div className="text-center">
@@ -750,21 +843,17 @@ export default function NotesModule() {
               }
               onMoveToTrash={(note) => void handleMoveToTrash(note)}
               onRestore={(note) => void handleRestore(note)}
-              onPermanentlyDelete={(note) => {
-                if (
-                  window.confirm(
-                    '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
-                  )
-                ) {
-                  void handlePermanentlyDelete(note);
-                }
-              }}
+              onPermanentlyDelete={(note) => void handlePermanentlyDelete(note)}
             />
           )}
         </div>
       </section>
 
-      <main className="flex-1 min-w-0 bg-neutral-50/50">
+      <main
+        className={`${
+          selectedNote ? 'flex flex-col' : 'hidden md:block'
+        } min-h-0 min-w-0 flex-1 bg-neutral-50/50`}
+      >
         {selectedNote ? (
           <NoteEdit
             key={selectedNote.id}
@@ -774,18 +863,12 @@ export default function NotesModule() {
             noteTags={tagsByNote[selectedNote.id] ?? []}
             isSaving={savingNoteId === selectedNote.id}
             isTrashView={!!selectedNote.deleted_at}
+            onBack={() => setSelectedNoteId(null)}
             onSave={handleSaveNote}
             onMoveToTrash={(note) => void handleMoveToTrash(note)}
             onRestore={(note) => void handleRestore(note)}
-            onPermanentlyDelete={(note) => {
-              if (
-                window.confirm(
-                  '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
-                )
-              ) {
-                void handlePermanentlyDelete(note);
-              }
-            }}
+            onPermanentlyDelete={(note) => void handlePermanentlyDelete(note)}
+            onShare={activeView === 'shared' ? undefined : (note) => setShareModalNote(note)}
           />
         ) : (
           <div className="h-full min-h-[460px] flex items-center justify-center p-10 text-center">
@@ -837,6 +920,15 @@ export default function NotesModule() {
           void handleCreateFromTemplate(template)
         }
       />
+
+      {shareModalNote ? (
+        <NoteShareModal
+          isOpen={true}
+          noteId={shareModalNote.id}
+          noteTitle={shareModalNote.title || 'Sin título'}
+          onClose={() => setShareModalNote(null)}
+        />
+      ) : null}
     </div>
   );
 }

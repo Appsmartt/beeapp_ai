@@ -11,6 +11,7 @@ import type {
     PasswordResetVerifyPayload,
     PasswordResetVerifyResponse,
     ActivateWebSessionPayload,
+    ActivateWebSessionResult,
     CreateQrLoginChallengePayload,
     QrLoginChallengeResponse,
     QrLoginChallengeStatusResponse,
@@ -29,7 +30,8 @@ import type {
     UpdateProfilePayload,
     UpdateProfileResponse,
     RemoveProfileAvatarResponse,
-    SubmitProfileVerificationResponse,
+    SubmitProfileVerificationPayload,
+  SubmitProfileVerificationResponse,
     VerifyPhoneOtpMobileResponse,
     VerifyPhoneOtpPayload,
     WebSessionProfileResponse,
@@ -131,6 +133,21 @@ export function getCurrentWebProfile(): Promise<GetCurrentProfileResponse> {
     );
 }
 
+export function updateNetworkVisibility(
+    auth: AuthCredentials,
+    visible: boolean,
+    ): Promise<UpdateProfileResponse> {
+    return api.patch<UpdateProfileResponse>(
+        '/accounts/me/profile/',
+        {
+            is_visible_in_network: visible,
+        },
+        {
+            auth,
+        },
+    );
+}
+
 export function updateProfile(
     auth: AuthCredentials,
     payload: UpdateProfilePayload,
@@ -182,9 +199,22 @@ export async function removeProfileAvatar(
 
 export function submitProfileVerification(
     auth: AuthCredentials,
+    payload?: SubmitProfileVerificationPayload,
     ): Promise<SubmitProfileVerificationResponse> {
     return api.post<SubmitProfileVerificationResponse>(
         '/accounts/me/verification/submit/',
+        payload ?? {},
+        {
+        auth,
+        },
+    );
+}
+
+export function cancelProfileVerification(
+    auth: AuthCredentials,
+    ): Promise<SubmitProfileVerificationResponse> {
+    return api.post<SubmitProfileVerificationResponse>(
+        '/accounts/me/verification/cancel/',
         {},
         {
         auth,
@@ -284,10 +314,21 @@ export async function revokeAllDeviceSessions(
     );
 }
 
+export async function revokeEveryDeviceSession(
+    auth: AuthCredentials,
+    ): Promise<void> {
+    await api.delete<void>(
+        '/accounts/me/devices/all/',
+        {
+        auth,
+        },
+    );
+}
+
 export async function activateWebSession(
     payload: ActivateWebSessionPayload,
-    ): Promise<void> {
-    await api.post<void>(
+    ): Promise<ActivateWebSessionResult> {
+    return api.post<ActivateWebSessionResult>(
         '/accounts/web-session/activate/',
         payload,
         {

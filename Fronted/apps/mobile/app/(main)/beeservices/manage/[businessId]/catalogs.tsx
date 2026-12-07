@@ -29,9 +29,16 @@ import {
   useScreenParams,
 } from '../../../../../src/components/embedded/EmbeddedNavContext';
 
+import {
+  LIST_CACHE_TTL,
+  ownedCommercialCatalogsCacheKey,
+} from '@beeapp/api-client';
 import type {
   CommercialCatalog,
+  GetOwnedCommercialCatalogsResponse,
 } from '@beeapp/shared-types';
+
+import { paintCachedValue } from '../../../../../src/hooks/useCachedResource';
 
 import ScreenSafeArea from '../../../../../src/components/layout/ScreenSafeArea';
 import {
@@ -91,8 +98,7 @@ function catalogActionCopy(
     return {
       title: 'Publicar catálogo',
       description: (
-        'El catálogo quedará visible según las reglas '
-        + 'de publicación definidas por el backend.'
+        'El catálogo quedará visible públicamente para tus clientes.'
       ),
       confirmLabel: 'Publicar catálogo',
       color: '#177245',
@@ -223,8 +229,27 @@ export default function BuddyServicesManageCatalogsScreen() {
       return;
     }
 
-    setIsLoading(true);
     setErrorMessage(null);
+
+    const painted = await paintCachedValue<
+      GetOwnedCommercialCatalogsResponse
+    >(
+      ownedCommercialCatalogsCacheKey(businessId, {
+        include_archived: false,
+      }),
+      LIST_CACHE_TTL.stable,
+      (cached) => {
+        setCatalogs(
+          cached.catalogs.filter(
+            (catalog) => catalog.status !== 'archived',
+          ),
+        );
+      },
+    );
+
+    if (!painted) {
+      setIsLoading(true);
+    }
 
     try {
       const response = await loadOwnedCommercialCatalogs(
@@ -234,7 +259,11 @@ export default function BuddyServicesManageCatalogsScreen() {
         },
       );
 
-      setCatalogs(response.catalogs);
+      setCatalogs(
+        response.catalogs.filter(
+          (catalog) => catalog.status !== 'archived',
+        ),
+      );
     } catch (error) {
       const uiError = toCommercialUiError(error);
 
@@ -391,32 +420,34 @@ export default function BuddyServicesManageCatalogsScreen() {
           paddingTop: 10,
         }}
       >
-        <TouchableOpacity
-          accessibilityLabel="Volver a gestión del negocio"
-          accessibilityRole="button"
-          activeOpacity={0.8}
-          disabled={isSaving}
-          onPress={() => router.back()}
-          style={{
-            alignItems: 'center',
-            backgroundColor: '#F4EDF9',
-            borderRadius: 14,
-            height: 42,
-            justifyContent: 'center',
-            opacity: isSaving ? 0.55 : 1,
-            width: 42,
-          }}
-        >
-          <ArrowLeft
-            color="#3D245E"
-            size={21}
-          />
-        </TouchableOpacity>
+        {router.canGoBack ? (
+          <TouchableOpacity
+            accessibilityLabel="Volver a gestión del negocio"
+            accessibilityRole="button"
+            activeOpacity={0.8}
+            disabled={isSaving}
+            onPress={() => router.back()}
+            style={{
+              alignItems: 'center',
+              backgroundColor: '#F4EDF9',
+              borderRadius: 14,
+              height: 42,
+              justifyContent: 'center',
+              opacity: isSaving ? 0.55 : 1,
+              width: 42,
+            }}
+          >
+            <ArrowLeft
+              color="#3D245E"
+              size={21}
+            />
+          </TouchableOpacity>
+        ) : null}
 
         <View
           style={{
             flex: 1,
-            marginLeft: 12,
+            marginLeft: router.canGoBack ? 12 : 0,
           }}
         >
           <Text

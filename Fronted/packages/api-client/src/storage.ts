@@ -32,6 +32,7 @@ import type {
     } from '@beeapp/shared-types';
 
 import { api } from './client';
+import { LIST_CACHE_TTL } from './requestCache';
 
 const WEB_OPTIONS = {
     credentials: 'include' as RequestCredentials,
@@ -64,7 +65,10 @@ export function getStorageSummary(
     ): Promise<GetStorageSummaryResponse> {
     return api.get<GetStorageSummaryResponse>(
         '/storage/summary/',
-        { auth },
+        {
+            auth,
+            cache: { ttlMs: LIST_CACHE_TTL.standard },
+        },
     );
 }
 
@@ -74,7 +78,10 @@ export function getStorageFiles(
     ): Promise<GetStorageFilesResponse> {
     return api.get<GetStorageFilesResponse>(
         `/storage/files/${buildQuery(query)}`,
-        { auth },
+        {
+            auth,
+            cache: { ttlMs: LIST_CACHE_TTL.standard },
+        },
     );
 }
 
@@ -84,7 +91,10 @@ export function getStorageFolders(
     ): Promise<GetStorageFoldersResponse> {
     return api.get<GetStorageFoldersResponse>(
         `/storage/folders/${buildQuery(query)}`,
-        { auth },
+        {
+            auth,
+            cache: { ttlMs: LIST_CACHE_TTL.standard },
+        },
     );
 }
 
@@ -231,7 +241,10 @@ export function getStorageTags(
     ): Promise<GetStorageTagsResponse> {
     return api.get<GetStorageTagsResponse>(
         '/storage/tags/',
-        { auth },
+        {
+            auth,
+            cache: { ttlMs: LIST_CACHE_TTL.standard },
+        },
     );
 }
 
@@ -478,6 +491,15 @@ export function createCurrentWebStorageTag(
     );
 }
 
+export async function deleteCurrentWebStorageTag(
+    tagId: string,
+): Promise<void> {
+    await api.delete<void>(
+        `/storage/tags/${encodeURIComponent(tagId)}/`,
+        WEB_OPTIONS,
+    );
+}
+
 export function getCurrentWebStorageFileTags(
     fileId: string,
     ): Promise<GetStorageFileTagsResponse> {
@@ -518,6 +540,74 @@ export function createCurrentWebStorageFileShare(
     return api.post<CreateFileShareResponse>(
         `/storage/files/${encodeURIComponent(fileId)}/shares/`,
         payload,
+        WEB_OPTIONS,
+    );
+}
+
+export async function deleteCurrentWebStorageFolder(
+    folderId: string,
+    ): Promise<void> {
+    await api.delete<void>(
+        `/storage/folders/${encodeURIComponent(folderId)}/`,
+        WEB_OPTIONS,
+    );
+}
+
+export async function restoreCurrentWebStorageFile(
+    fileId: string,
+    ): Promise<void> {
+    await api.post<void>(
+        `/storage/files/${encodeURIComponent(fileId)}/restore/`,
+        undefined,
+        WEB_OPTIONS,
+    );
+}
+
+export async function permanentlyDeleteCurrentWebStorageFile(
+    fileId: string,
+    ): Promise<void> {
+    await api.delete<void>(
+        `/storage/files/${encodeURIComponent(fileId)}/`,
+        WEB_OPTIONS,
+    );
+}
+
+export function updateCurrentWebStorageTag(
+    tagId: string,
+    payload: UpdateStorageTagPayload,
+    ): Promise<UpdateStorageTagResponse> {
+    return api.patch<UpdateStorageTagResponse>(
+        `/storage/tags/${encodeURIComponent(tagId)}/`,
+        payload,
+        WEB_OPTIONS,
+    );
+}
+
+export function getCurrentWebReceivedStorageShares(
+    query: ReceivedSharesQuery = {},
+    ): Promise<GetReceivedSharesResponse> {
+    return api.get<GetReceivedSharesResponse>(
+        `/storage/shares/received/${buildQuery(query)}`,
+        WEB_OPTIONS,
+    );
+}
+
+export function hideCurrentWebReceivedStorageShare(
+    shareId: string,
+    ): Promise<UpdateFileShareResponse> {
+    return api.post<UpdateFileShareResponse>(
+        `/storage/shares/${encodeURIComponent(shareId)}/hide/`,
+        undefined,
+        WEB_OPTIONS,
+    );
+}
+
+export function revokeCurrentWebStorageFileShare(
+    shareId: string,
+    ): Promise<UpdateFileShareResponse> {
+    return api.post<UpdateFileShareResponse>(
+        `/storage/shares/${encodeURIComponent(shareId)}/revoke/`,
+        undefined,
         WEB_OPTIONS,
     );
 }

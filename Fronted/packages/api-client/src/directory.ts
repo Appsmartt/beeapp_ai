@@ -68,6 +68,7 @@ export async function listMyContacts(): Promise<ContactRecord[]> {
     .select('id, owner_id, linked_user_id, display_name, phone, email, notes, created_at')
     .eq('owner_id', userId)
     .eq('kind', 'contact')
+    .is('downgrade_paused_at', null)
     .order('display_name');
 
   if (error) throw new Error(error.message);
@@ -134,8 +135,9 @@ export async function listMyCommunities(): Promise<Array<CommunityRecord & {
 }>> {
   const { data, error } = await getSupabase()
     .from('conversations')
-    .select('id, owner_id, name, description, category, created_at, conversation_members(user_id, role, joined_at), messages(id, sender_id, body, created_at)')
+    .select('id, owner_id, name, description, category, created_at, conversation_members(user_id, role, joined_at, status), messages(id, sender_id, body, created_at)')
     .eq('kind', 'community')
+    .eq('conversation_members.status', 'active')
     .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);

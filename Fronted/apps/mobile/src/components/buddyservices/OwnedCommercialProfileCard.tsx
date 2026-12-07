@@ -50,6 +50,14 @@ function getPublicationCopy(profile: CommercialOwnedProfile): {
     };
   }
 
+  if (profile.publication_status === "draft") {
+    return {
+      label: "Borrador",
+      color: "#9A5B00",
+      Icon: CirclePause,
+    };
+  }
+
   return {
     label: "Suspendido",
     color: "#B42318",

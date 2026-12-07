@@ -1,5 +1,7 @@
 import type {
     AuthCredentials,
+    AssistantCard,
+    AssistantMessage,
     AssistantSettings,
     GetAssistantMessagesResponse,
     GetAssistantSettingsResponse,
@@ -7,6 +9,22 @@ import type {
     } from '@beeapp/shared-types';
 
 import { api } from './client';
+import { getSupabase } from './supabase';
+
+export async function getLatestAssistantMessage(
+    userId: string,
+): Promise<Pick<AssistantMessage, 'content' | 'created_at'> | null> {
+    const { data, error } = await getSupabase()
+        .from('assistant_messages')
+        .select('content, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+    return data;
+}
 
 export function getAssistantSettings(
     auth: AuthCredentials,
@@ -31,10 +49,12 @@ export function sendAssistantMessage(
     auth: AuthCredentials,
     message: string,
     speak = false,
+    context?: Record<string, unknown>,
 ): Promise<SendAssistantMessageResponse> {
     return api.post<SendAssistantMessageResponse>('/assistant/messages/', {
         message,
         speak,
+        ...(context ? { context } : {}),
     }, { auth });
 }
 
@@ -52,8 +72,8 @@ export function confirmAssistantAction(
 export function cancelAssistantAction(
     auth: AuthCredentials,
     actionId: string,
-): Promise<{ cancelled: boolean }> {
-    return api.post<{ cancelled: boolean }>(
+): Promise<{ cancelled: boolean; message?: AssistantMessage | null; cards?: AssistantCard[] }> {
+    return api.post<{ cancelled: boolean; message?: AssistantMessage | null; cards?: AssistantCard[] }>(
         `/assistant/actions/${actionId}/cancel/`,
         {},
         { auth },
@@ -100,4 +120,10 @@ export function clearAssistantMemory(
     auth: AuthCredentials,
 ): Promise<{ cleared: boolean }> {
     return api.delete<{ cleared: boolean }>('/assistant/memories/', { auth });
+}
+
+export function clearAssistantMessages(
+    auth: AuthCredentials,
+): Promise<{ cleared: boolean }> {
+    return api.delete<{ cleared: boolean }>('/assistant/messages/', { auth });
 }

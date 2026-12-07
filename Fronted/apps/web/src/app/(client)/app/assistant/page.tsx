@@ -7,8 +7,10 @@ import {
   ArrowLeft,
   Bot,
   Loader2,
+  Mic,
   Send,
   Settings2,
+  Volume2,
 } from 'lucide-react';
 import type { AssistantCard, AssistantMessage } from '@beeapp/shared-types';
 import {
@@ -18,18 +20,35 @@ import {
   getCurrentWebProfile,
   listAssistantMessages,
   sendAssistantMessage,
+  speakAssistantText,
+  transcribeAssistantAudio,
 } from '@beeapp/api-client';
 import ProfileAvatar from '@/components/client/ProfileAvatar';
+import { HideVoiceFabOnChats } from '@/components/client/VoiceAssistantFab';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { AI_ASSISTANT_NAME } from '@/lib/client/chats';
 import { contactInitials } from '@/lib/client/contacts';
 import { resolveProfileAvatarUrl } from '@/lib/client/profileAvatarService';
 import {
+  applyAssistantClientEffects,
+  assistantDecision,
+  assistantSendContext,
   buildChooseProviderMessage,
+  isAssistantPlanBlock,
   mapAssistantMessagesToChat,
+  plainAssistantSpeech,
+  playAssistantAudio,
+  stampResolvedCards,
+  type AssistantDecision,
 } from '@/lib/client/assistantChat';
+import { startBrowserRecording, type BrowserRecording } from '@/lib/client/assistantAudio';
+import {
+  validateVoiceRecordingDuration,
+  validateVoiceTranscript,
+} from '@/lib/client/voiceTranscriptValidation';
 import { getWebAuth } from '@/lib/client/liveData';
 import AssistantMessageCards from '@/components/client/chat/AssistantMessageCards';
+import ChatFormattedText from '@/components/client/chat/ChatFormattedText';
 
 function clock(value: string | null | undefined): string {
   if (!value) return '';
@@ -50,7 +69,12 @@ export default function AssistantTextPage() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [planBlock, setPlanBlock] = useState('');
+  const [recording, setRecording] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const recordingRef = useRef<BrowserRecording | null>(null);
+  const speechRef = useRef<HTMLAudioElement | null>(null);
+  const micBusyRef = useRef(false);
 
   const initials = contactInitials(
     [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || 'Tú',
@@ -91,6 +115,11 @@ export default function AssistantTextPage() {
     void load();
   }, [load]);
 
+  useEffect(() => () => {
+    recordingRef.current?.cancel();
+    speechRef.current?.pause();
+  }, []);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -118,9 +147,15 @@ export default function AssistantTextPage() {
     setMessages((current) => [...current, message]);
   };
 
+  const noteError = (sendError: unknown, fallback: string) => {
+    const message = sendError instanceof Error ? sendError.message : fallback;
+    if (isAssistantPlanBlock(message)) setPlanBlock(message);
+    setError(message);
+  };
+
   const sendText = async (raw: string) => {
     const text = raw.trim();
-    if (!text || sending) return;
+    if (!text || sending || planBlock) return;
 
     appendMessage({
       id: `local-${Date.now()}`,
@@ -135,65 +170,127 @@ export default function AssistantTextPage() {
 
     try {
       const auth = await getWebAuth();
-      const response = await sendAssistantMessage(auth, text, false);
+      const response = await sendAssistantMessage(auth, text, false, assistantSendContext());
+      const cards = response.cards?.length ? response.cards : response.message?.cards;
+      applyAssistantClientEffects(cards);
       if (response.message) {
         appendMessage({
           ...response.message,
-          cards: response.cards?.length
-            ? response.cards
-            : response.message.cards,
+          cards: cards || [],
         });
       }
     } catch (sendError) {
-      setError(
-        sendError instanceof Error
-          ? sendError.message
-          : 'No fue posible enviar el mensaje.',
-      );
+      noteError(sendError, 'No fue posible enviar el mensaje.');
     } finally {
       setSending(false);
       inputRef.current?.focus();
     }
   };
 
+  const rememberDecision = (actionId: string, decision: AssistantDecision) => {
+    setMessages((current) => current.map((message) => {
+      const cards = stampResolvedCards(message.cards, actionId, decision);
+      if (cards === message.cards) return message;
+      return { ...message, cards: cards || [] };
+    }));
+  };
+
   const resolveAction = async (card: AssistantCard, confirm: boolean) => {
     const actionId = String(card.action_id || '');
-    if (!actionId || sending) return;
+    if (!actionId || sending || assistantDecision(card)) return;
     setSending(true);
     setError('');
+    const decision: AssistantDecision = confirm ? 'confirmed' : 'cancelled';
     try {
       const auth = await getWebAuth();
       if (!confirm) {
-        await cancelAssistantAction(auth, actionId);
+        const cancelled = await cancelAssistantAction(auth, actionId);
+        rememberDecision(actionId, decision);
+        if (cancelled.message) {
+          appendMessage(cancelled.message);
+          return;
+        }
         appendMessage({
           id: `local-${Date.now()}`,
           role: 'assistant',
-          content: 'Cancelé esa acción.',
+          content: 'Entendido, cancelé la solicitud y no realicé ningún cambio.',
           cards: [],
           created_at: new Date().toISOString(),
         });
         return;
       }
       const response = await confirmAssistantAction(auth, actionId);
+      rememberDecision(actionId, decision);
+      const cards = response.cards?.length ? response.cards : response.message?.cards;
+      applyAssistantClientEffects(cards);
       if (response.message) {
         appendMessage({
           ...response.message,
-          cards: response.cards?.length ? response.cards : response.message.cards,
+          cards: cards || [],
         });
       }
     } catch (actionError) {
-      setError(
-        actionError instanceof Error
-          ? actionError.message
-          : 'No fue posible completar la acción.',
-      );
+      noteError(actionError, 'No fue posible completar la acción.');
     } finally {
       setSending(false);
     }
   };
 
+  const speak = async (text: string) => {
+    const spoken = plainAssistantSpeech(text);
+    if (!spoken) return;
+    try {
+      const auth = await getWebAuth();
+      const audio = await speakAssistantText(auth, spoken);
+      speechRef.current?.pause();
+      speechRef.current = await playAssistantAudio(audio.audio_base64, audio.audio_mime);
+    } catch (speakError) {
+      noteError(speakError, 'No se pudo reproducir la respuesta.');
+    }
+  };
+
+  const toggleMic = async () => {
+    if (sending || micBusyRef.current || planBlock) return;
+    micBusyRef.current = true;
+    try {
+      if (!recordingRef.current) {
+        recordingRef.current = await startBrowserRecording();
+        setRecording(true);
+        return;
+      }
+      const clip = await recordingRef.current.stop();
+      recordingRef.current = null;
+      setRecording(false);
+      const durationCheck = validateVoiceRecordingDuration(clip.durationMs);
+      if (!durationCheck.ok) {
+        setError(durationCheck.message);
+        return;
+      }
+      setSending(true);
+      const auth = await getWebAuth();
+      const transcript = await transcribeAssistantAudio(auth, clip.audioBase64, clip.mime);
+      const validation = validateVoiceTranscript(transcript.text);
+      setSending(false);
+      if (!validation.ok) {
+        setError(validation.message);
+        return;
+      }
+      await sendText(validation.text);
+    } catch (micError) {
+      recordingRef.current?.cancel();
+      recordingRef.current = null;
+      setRecording(false);
+      setSending(false);
+      noteError(micError, 'No se pudo usar el micrófono.');
+    } finally {
+      micBusyRef.current = false;
+    }
+  };
+
+  const blocked = Boolean(planBlock);
+
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-neutral-50">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-neutral-50">
       <header className="z-10 flex shrink-0 items-center gap-3 border-b border-neutral-200 bg-white px-4 py-3">
         <Link
           href="/app"
@@ -239,9 +336,7 @@ export default function AssistantTextPage() {
 
           {!loading && messages.length === 0 ? (
             <p className="py-8 text-center text-xs leading-relaxed text-neutral-500">
-              Puedo ayudarte con calendario, correos, notas y proveedores.
-              <br />
-              Escribe abajo para empezar.
+              Puedo consultar tu información en Buddy, leer y agendar en tus calendarios, leer y enviar correos, crear notas, gestionar chats y negocios, revisar tu carrito y buscar en Buddy Services.
             </p>
           ) : null}
 
@@ -270,7 +365,7 @@ export default function AssistantTextPage() {
                   )}
 
                   <div
-                    className={`flex max-w-[72%] flex-col ${
+                    className={`flex max-w-[85%] flex-col sm:max-w-[72%] ${
                       isUser ? 'items-end' : 'items-start'
                     }`}
                   >
@@ -281,9 +376,22 @@ export default function AssistantTextPage() {
                           : 'rounded-bl-[4px] border border-neutral-200 bg-white text-neutral-900 shadow-sm'
                       }`}
                     >
-                      <p className="whitespace-pre-wrap break-words font-normal">
-                        {row.text}
-                      </p>
+                      <ChatFormattedText
+                        text={row.text || ''}
+                        inverted={isUser}
+                        className="font-normal"
+                      />
+                      {!isUser && row.text ? (
+                        <button
+                          type="button"
+                          onClick={() => void speak(row.text || '')}
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-primary"
+                          aria-label="Escuchar respuesta"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          Escuchar
+                        </button>
+                      ) : null}
                     </div>
 
                     {row.assistantCards?.length ? (
@@ -292,7 +400,12 @@ export default function AssistantTextPage() {
                         busy={sending}
                         onConfirm={(card, confirm) => void resolveAction(card, confirm)}
                         onChooseProvider={(item) => void sendText(buildChooseProviderMessage(item))}
-                        onOpenChat={() => router.push('/app')}
+                        onOpenChat={(conversationId) => {
+                          window.dispatchEvent(
+                            new CustomEvent('beeapp:open-chat', { detail: { conversationId } }),
+                          );
+                          router.push(`/app?openChat=${encodeURIComponent(conversationId)}`);
+                        }}
                       />
                     ) : null}
 
@@ -324,22 +437,37 @@ export default function AssistantTextPage() {
         </div>
       </div>
 
-      <footer className="z-10 shrink-0 border-t border-neutral-200 bg-white px-4 pt-3 pb-5 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
+      <footer className="z-10 shrink-0 border-t border-neutral-200 bg-white px-3 pt-3 pb-4 shadow-[0_-4px_12px_rgba(0,0,0,0.04)] sm:px-4 sm:pb-5">
+        <HideVoiceFabOnChats active />
+        {planBlock ? (
+          <p className="mx-auto mb-2 w-full max-w-2xl text-xs text-neutral-600">{planBlock}</p>
+        ) : null}
         <form
-          className="mx-auto flex w-full max-w-2xl items-end gap-2 pr-20"
+          className="mx-auto flex w-full max-w-2xl items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void sendText(draft);
           }}
         >
+          <button
+            type="button"
+            onClick={() => void toggleMic()}
+            disabled={blocked || sending}
+            className={`mb-0.5 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl ${
+              recording ? 'bg-red-500 text-white' : 'bg-brand-primary/10 text-brand-primary'
+            } disabled:opacity-40`}
+            aria-label={recording ? 'Detener dictado' : 'Dictar'}
+          >
+            <Mic className="h-4 w-4" />
+          </button>
           <textarea
             ref={inputRef}
             value={draft}
             rows={1}
-            disabled={sending || loading}
+            disabled={sending || loading || recording || blocked}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Escribe a tu asistente…"
-            className="box-border max-h-28 min-h-[44px] flex-1 resize-none rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm leading-normal text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-brand-primary focus:bg-white disabled:opacity-60"
+            placeholder={recording ? 'Escuchando…' : 'Escribe a tu asistente…'}
+            className="box-border max-h-28 min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-base leading-normal text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-brand-primary focus:bg-white disabled:opacity-60 sm:text-sm"
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
@@ -349,7 +477,7 @@ export default function AssistantTextPage() {
           />
           <button
             type="submit"
-            disabled={sending || loading || !draft.trim()}
+            disabled={sending || loading || recording || blocked || !draft.trim()}
             className="mb-0.5 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-brand-primary text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Enviar"
           >

@@ -8,7 +8,8 @@ import type { AuthCredentials } from '@beeapp/shared-types';
 import {
   ActivityIndicator,
   Dimensions,
-  PermissionsAndroid,
+  Image,
+  AppState,
   Platform,
   StyleSheet,
   Text,
@@ -16,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import {
+  AudioSessionOperationRestriction,
   ChannelProfileType,
   ClientRoleType,
   createAgoraRtcEngine,
@@ -24,10 +26,13 @@ import {
 } from 'react-native-agora';
 import {
   ApiRequestError,
-  cancelCallJoinAttempt,
   confirmCallJoined,
   endCall,
   getCallDetail,
+  keepCallAlive,
+  getStorageFileAccess,
+  leaveCall,
+  markCallMissed,
   refreshCallToken,
   type AgoraCallCredentials,
 } from '@beeapp/api-client';
@@ -56,10 +61,12 @@ import {
   clearActiveCallCredentials,
   getActiveCallCredentials,
 } from '../../../src/stores/activeCallStore';
+import { checkCallPermissions } from '../../../src/services/callPermissions';
+import { startCallTone, stopCallTone } from '../../../src/services/callRingtone';
 import {
-  armCallPermissionUnlockSkip,
-  finishCallPermissionUnlockSkip,
-} from '../../../src/services/locationPermissionAppLockGuard';
+  completeNativeAnswer, dismissNativeCallUI, nativeCallAction,
+  startOngoingCall, stopOngoingCall, type NativeCallCredentials,
+} from '../../../src/services/nativeCalls';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -130,54 +137,6 @@ async function withCallSessionRetry<T>(
   }
 }
 
-async function requestRequiredPermissions(
-  isVideo: boolean,
-): Promise<void> {
-  if (Platform.OS !== 'android') {
-    return;
-  }
-
-  const requiredPermissions = [
-    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-    ...(isVideo
-      ? [PermissionsAndroid.PERMISSIONS.CAMERA]
-      : []),
-  ];
-
-  armCallPermissionUnlockSkip();
-
-  let result: Record<string, string>;
-
-  try {
-    result = await PermissionsAndroid.requestMultiple(
-      requiredPermissions,
-    );
-  } finally {
-    finishCallPermissionUnlockSkip();
-  }
-
-  const deniedPermissions = requiredPermissions.filter(
-    (permission) => (
-      result[permission]
-      !== PermissionsAndroid.RESULTS.GRANTED
-    ),
-  );
-
-  if (deniedPermissions.length > 0) {
-    throw new Error(
-      isVideo
-        ? (
-            'Debes permitir cámara y micrófono para iniciar '
-            + 'la videollamada.'
-          )
-        : (
-            'Debes permitir el micrófono para iniciar '
-            + 'la llamada de voz.'
-          ),
-    );
-  }
-}
-
 export default function CallScreen() {
   const router = useModuleNav();
   const params = useScreenParams();
@@ -198,10 +157,35 @@ export default function CallScreen() {
   );
   const isVideo = callType === 'video';
 
-  const callerName = (
-    getParam(params.name)
-    || 'Contacto'
+  const cachedAtMount = getActiveCallCredentials();
+  const nativeAnswer = Platform.OS === 'ios' && getParam(params.nativeAnswer) === '1';
+  const ticket = useRef(cachedAtMount?.call.id === callId ? cachedAtMount.session_ticket : undefined);
+  const [serverCall, setServerCall] = useState(cachedAtMount?.call.id === callId ? cachedAtMount.call : null);
+  const [appState, setAppState] = useState(AppState.currentState);
+  const cameraMuted = useRef(false);
+  const initialParamName = getParam(params.name);
+  const initialAvatarUrl = getParam(params.avatarUrl);
+  const initialName = (
+    initialParamName
+    || (cachedAtMount?.call.id === callId ? String(cachedAtMount.display_name || '').trim() : '')
   );
+
+  const [resolvedName, setResolvedName] = useState(initialName);
+  const [resolvedAvatarUrl, setResolvedAvatarUrl] = useState<string | null>(
+    initialAvatarUrl || null,
+  );
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [isCaller, setIsCaller] = useState<boolean>(
+    cachedAtMount?.call.id === callId ? Boolean(cachedAtMount.can_end_call) : false,
+  );
+  const [conversationType, setConversationType] = useState<'direct' | 'group'>(
+    cachedAtMount?.call.id === callId && cachedAtMount.call.conversation_type === 'group'
+      ? 'group'
+      : 'direct',
+  );
+  const avatarFetchedRef = useRef(false);
+
+  const callerName = resolvedName || 'Buddy AI';
 
   const [rtcState, setRtcState] = useState<RtcState>('idle');
   const [statusText, setStatusText] = useState(
@@ -259,6 +243,7 @@ export default function CallScreen() {
     options: {
       notifyBackend: boolean;
       statusText: string;
+      action?: 'end' | 'leave' | 'miss';
     },
   ) => {
     if (endingRef.current) {
@@ -268,6 +253,9 @@ export default function CallScreen() {
     endingRef.current = true;
     terminatedRef.current = true;
     updateStatus('ending', options.statusText);
+    void stopCallTone(callId);
+    stopOngoingCall(callId);
+    dismissNativeCallUI(callId);
     destroyEngine();
 
     try {
@@ -276,11 +264,25 @@ export default function CallScreen() {
         && callId
         && actorIdentityId
       ) {
-        await withCallSessionRetry((auth) => (
-          endCall(auth, callId, {
+        const backendAction = options.action
+          ?? (conversationType === 'group' && !isCaller ? 'leave' : 'end');
+        if (ticket.current) {
+          await nativeCallAction(ticket.current, backendAction === 'miss' ? 'cancel' : backendAction);
+        } else await withCallSessionRetry((auth) => {
+          if (backendAction === 'miss') {
+            return markCallMissed(auth, callId, {
+              actor_identity_id: actorIdentityId,
+            });
+          }
+          if (backendAction === 'leave') {
+            return leaveCall(auth, callId, {
+              actor_identity_id: actorIdentityId,
+            });
+          }
+          return endCall(auth, callId, {
             actor_identity_id: actorIdentityId,
-          })
-        ));
+          });
+        });
       }
     } catch (error) {
       console.warn(
@@ -300,7 +302,9 @@ export default function CallScreen() {
   }, [
     actorIdentityId,
     callId,
+    conversationType,
     destroyEngine,
+    isCaller,
     router,
     updateStatus,
   ]);
@@ -343,48 +347,13 @@ export default function CallScreen() {
           'Conectado. Esperando al otro participante...',
         );
 
-        void withCallSessionRetry((auth) => {
-          if (!callId || !actorIdentityId) {
-            throw new Error(
-              'No se pudo confirmar la sesión de llamada.',
-            );
-          }
-
-          return confirmCallJoined(auth, callId, {
-            actor_identity_id: actorIdentityId,
-          });
-        })
-          .then(() => {
-            console.log(
-              '[VOX] Llamada confirmada en backend.',
-              { callId },
-            );
-          })
-          .catch((error) => {
-            console.warn(
-              '[VOX] No se pudo confirmar llamada en backend.',
-              error,
-            );
-
-            if (!callId || !actorIdentityId) {
-              return;
-            }
-
-            void withCallSessionRetry((auth) => (
-              cancelCallJoinAttempt(auth, callId, {
-                actor_identity_id: actorIdentityId,
-                failure_reason: getErrorMessage(
-                  error,
-                  'confirm_joined_failed',
-                ),
-              })
-            )).catch((cancelError) => {
-              console.warn(
-                '[VOX] No se pudo cancelar el intento de unión.',
-                cancelError,
-              );
-            });
-          });
+        const confirm = ticket.current
+          ? nativeCallAction(ticket.current, 'confirm')
+          : withCallSessionRetry((auth) => confirmCallJoined(auth, callId, { actor_identity_id: actorIdentityId }));
+        void confirm.catch(() => closeCall({
+          notifyBackend: true,
+          statusText: 'No fue posible conectar la llamada.',
+        }));
       },
 
       onUserJoined: (_connection, joinedUid) => {
@@ -401,6 +370,7 @@ export default function CallScreen() {
         }
 
         setRemoteUid(Number(joinedUid));
+        void stopCallTone(callId);
         updateStatus('connected', 'Llamada conectada.');
       },
 
@@ -420,12 +390,8 @@ export default function CallScreen() {
 
         setRemoteUid(null);
 
-        /*
-         * El otro participante abandonó el canal RTC. Cerramos solo
-         * localmente: quien colgó ya notificó al backend mediante /end/.
-         */
         void closeCall({
-          notifyBackend: false,
+          notifyBackend: true,
           statusText: 'El otro participante finalizó la llamada.',
         });
       },
@@ -436,7 +402,9 @@ export default function CallScreen() {
           { callId },
         );
 
-        void withCallSessionRetry((auth) => {
+        const renewal = ticket.current
+          ? nativeCallAction<NativeCallCredentials>(ticket.current, 'token')
+          : withCallSessionRetry((auth) => {
           if (!callId || !actorIdentityId) {
             throw new Error(
               'No hay sesión activa para renovar el token.',
@@ -446,8 +414,11 @@ export default function CallScreen() {
           return refreshCallToken(auth, callId, {
             actor_identity_id: actorIdentityId,
           });
-        })
-          .then((response) => {
+        });
+        void renewal.then((response) => {
+            if ('session_ticket' in response && typeof response.session_ticket === 'string') {
+              ticket.current = response.session_ticket;
+            }
             engine.renewToken(response.agora.token);
 
             console.log(
@@ -488,15 +459,23 @@ export default function CallScreen() {
       },
     });
 
+    if (nativeAnswer) {
+      engine.setAudioSessionOperationRestriction(AudioSessionOperationRestriction.AudioSessionOperationRestrictionAll);
+      if (!await completeNativeAnswer(callId, true)) throw new Error('El sistema no pudo activar el audio.');
+    }
+    if (!mountedRef.current || terminatedRef.current) return;
+    startOngoingCall(callId);
     engine.enableAudio();
     engine.enableLocalAudio(true);
     engine.muteLocalAudioStream(false);
 
+    const publishCamera = isVideo && AppState.currentState === 'active'
+      && await checkCallPermissions(true, false).then(() => true, () => false);
+    if (!mountedRef.current || terminatedRef.current) return;
     if (isVideo) {
       engine.enableVideo();
-      engine.enableLocalVideo(true);
-      engine.muteLocalVideoStream(false);
-      engine.startPreview();
+      engine.enableLocalVideo(publishCamera);
+      if (publishCamera) engine.startPreview();
     }
 
     try {
@@ -518,21 +497,24 @@ export default function CallScreen() {
       },
     );
 
-    engine.joinChannel(
+    const result = engine.joinChannel(
       credentials.token,
       credentials.channel_name,
       credentials.uid,
       {
         clientRoleType: ClientRoleType.ClientRoleBroadcaster,
         publishMicrophoneTrack: true,
+        publishCameraTrack: publishCamera,
         autoSubscribeAudio: true,
         autoSubscribeVideo: isVideo,
       },
     );
+    if (result < 0) throw new Error("No fue posible entrar al canal de audio.");
   }, [
     actorIdentityId,
     callId,
     isVideo,
+    nativeAnswer,
     updateStatus,
   ]);
 
@@ -554,7 +536,7 @@ export default function CallScreen() {
         'Solicitando permiso de micrófono...',
       );
 
-      await requestRequiredPermissions(isVideo);
+      await checkCallPermissions(isVideo && !nativeAnswer, !nativeAnswer && AppState.currentState === 'active');
 
       if (!mountedRef.current || terminatedRef.current) {
         return;
@@ -600,6 +582,13 @@ export default function CallScreen() {
         return;
       }
 
+      void stopCallTone(callId);
+      stopOngoingCall(callId);
+      dismissNativeCallUI(callId);
+      destroyEngine();
+      if (ticket.current) void nativeCallAction(ticket.current, 'cancel').catch(() => undefined);
+      else void withCallSessionRetry((auth) => endCall(auth, callId, { actor_identity_id: actorIdentityId }))
+        .catch(() => undefined);
       console.warn(
         '[VOX] No fue posible iniciar llamada RTC.',
         error,
@@ -617,6 +606,8 @@ export default function CallScreen() {
     actorIdentityId,
     callId,
     connectToAgora,
+    destroyEngine,
+    nativeAnswer,
     isVideo,
     updateStatus,
   ]);
@@ -634,6 +625,14 @@ export default function CallScreen() {
        * porque limpia engineRef antes de intentar salir del canal.
        */
       destroyEngine();
+      void stopCallTone(callId);
+      stopOngoingCall(callId);
+      dismissNativeCallUI(callId);
+      if (!terminatedRef.current && callId && actorIdentityId) {
+        if (ticket.current) void nativeCallAction(ticket.current, 'end').catch(() => undefined);
+        else void withCallSessionRetry((auth) => endCall(auth, callId, { actor_identity_id: actorIdentityId }))
+          .catch(() => undefined);
+      }
       clearActiveCallCredentials(callId);
     };
   }, [
@@ -643,7 +642,7 @@ export default function CallScreen() {
   ]);
 
   useEffect(() => {
-    if (rtcState !== 'connected') {
+    if (rtcState !== 'connected' || remoteUid === null) {
       return;
     }
 
@@ -654,7 +653,62 @@ export default function CallScreen() {
     return () => {
       clearInterval(intervalId);
     };
-  }, [rtcState]);
+  }, [rtcState, remoteUid]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', setAppState);
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!isVideo || !engine || !hasJoinedChannel) return;
+    let current = true;
+    void (async () => {
+      const enabled = appState === 'active' && !cameraMuted.current
+        && await checkCallPermissions(true, false).then(() => true, () => false);
+      if (!current) return;
+      engine.enableLocalVideo(enabled);
+      engine.updateChannelMediaOptions({ publishCameraTrack: enabled });
+      if (enabled) engine.startPreview();
+      else engine.stopPreview();
+      setIsVideoOff(!enabled);
+    })();
+    return () => { current = false; };
+  }, [appState, hasJoinedChannel, isVideo]);
+
+  useEffect(() => {
+    if (!isCaller || remoteUid !== null || serverCall?.status !== 'ringing' || serverCall.answered_at ||
+      ['ending', 'ended', 'error'].includes(rtcState)) return;
+    if (appState === 'active') void startCallTone(callId, 'outgoing');
+    const deadline = Date.parse(serverCall.ring_expires_at || '') ||
+      Date.parse(serverCall.started_at || '') + 60_000;
+    const timer = setTimeout(() => {
+      void stopCallTone(callId);
+      void withCallSessionRetry((auth) => markCallMissed(auth, callId, { actor_identity_id: actorIdentityId }))
+        .then((detail) => {
+          if (mountedRef.current && detail.call.status === 'missed') {
+            void closeCall({ notifyBackend: false, statusText: 'Sin respuesta.' });
+          }
+        }).catch(() => undefined);
+    }, Number.isFinite(deadline) ? Math.max(0, deadline - Date.now()) : 60_000);
+    return () => {
+      clearTimeout(timer);
+      void stopCallTone(callId);
+    };
+  }, [actorIdentityId, appState, callId, closeCall, isCaller, remoteUid, rtcState,
+    serverCall?.answered_at, serverCall?.ring_expires_at, serverCall?.started_at, serverCall?.status]);
+
+  useEffect(() => {
+    if (!hasJoinedChannel) return;
+    const timer = setInterval(() => {
+      const heartbeat = ticket.current
+        ? nativeCallAction(ticket.current, 'heartbeat')
+        : withCallSessionRetry((auth) => keepCallAlive(auth, callId, { actor_identity_id: actorIdentityId }));
+      void heartbeat.catch(() => undefined);
+    }, 25_000);
+    return () => clearInterval(timer);
+  }, [actorIdentityId, callId, hasJoinedChannel]);
 
   useEffect(() => {
     if (
@@ -693,13 +747,41 @@ export default function CallScreen() {
           return;
         }
 
-        const detail = await withCallSessionRetry((auth) => (
-          getCallDetail(
-            auth,
-            callId,
-            actorIdentityId,
-          )
-        ));
+        const detail = ticket.current
+          ? await nativeCallAction(ticket.current, 'status')
+          : await withCallSessionRetry((auth) => getCallDetail(auth, callId, actorIdentityId));
+
+        if (!cancelled && mountedRef.current) {
+          setServerCall(detail.call);
+          setIsCaller(Boolean(detail.can_end_call));
+          setConversationType(
+            detail.call?.conversation_type === 'group' ? 'group' : 'direct',
+          );
+          const remoteName = String(
+            detail.display_name || detail.caller_name || '',
+          ).trim();
+          if (remoteName) {
+            setResolvedName((current) => (
+              !current || current === 'Contacto' || current === 'Un contacto' || current === 'Contacto de Buddy'
+                ? remoteName
+                : current
+            ));
+          }
+          const avatarFileId = detail.avatar_file_id || detail.caller_avatar_file_id;
+          if (!resolvedAvatarUrl && avatarFileId && !avatarFetchedRef.current) {
+            avatarFetchedRef.current = true;
+            void withCallSessionRetry((auth) => getStorageFileAccess(auth, avatarFileId))
+              .then((access) => {
+                if (mountedRef.current && access?.url) {
+                  setAvatarFailed(false);
+                  setResolvedAvatarUrl(access.url);
+                }
+              })
+              .catch(() => {
+                avatarFetchedRef.current = false;
+              });
+          }
+        }
 
         const callStatus = String(
           detail.call?.status || '',
@@ -812,7 +894,11 @@ export default function CallScreen() {
 
     const nextVideoOff = !isVideoOff;
 
-    engineRef.current.muteLocalVideoStream(nextVideoOff);
+    cameraMuted.current = nextVideoOff;
+    engineRef.current.enableLocalVideo(!nextVideoOff);
+    engineRef.current.updateChannelMediaOptions({ publishCameraTrack: !nextVideoOff });
+    if (nextVideoOff) engineRef.current.stopPreview();
+    else engineRef.current.startPreview();
     setIsVideoOff(nextVideoOff);
 
     console.log('[VOX] muteLocalVideoStream', {
@@ -892,7 +978,7 @@ export default function CallScreen() {
           {rtcState === 'connected'
             ? (
                 remoteUid === null
-                  ? 'Esperando participante...'
+                  ? serverCall?.answered_at || !isCaller ? 'Conectando...' : 'Llamando...'
                   : `En llamada · ${formatTime(seconds)}`
               )
             : statusText}
@@ -921,9 +1007,17 @@ export default function CallScreen() {
             ) : (
               <View style={styles.remoteVideoPlaceholder}>
                 <View style={styles.avatarCircle}>
-                  <Text style={styles.avatarText}>
-                    {callerName[0]?.toUpperCase() || '?'}
-                  </Text>
+                  {resolvedAvatarUrl && !avatarFailed ? (
+                    <Image
+                      source={{ uri: resolvedAvatarUrl }}
+                      style={styles.avatarImage}
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : (
+                    <Text style={styles.avatarText}>
+                      {callerName[0]?.toUpperCase() || '?'}
+                    </Text>
+                  )}
                 </View>
 
                 <Text style={styles.placeholderName}>
@@ -931,7 +1025,7 @@ export default function CallScreen() {
                 </Text>
 
                 <Text style={styles.placeholderText}>
-                  Esperando video remoto...
+                  Esperando video de {callerName}...
                 </Text>
               </View>
             )}
@@ -955,9 +1049,17 @@ export default function CallScreen() {
         ) : (
           <View style={styles.voiceArea}>
             <View style={styles.avatarCircleLarge}>
-              <Text style={styles.avatarTextLarge}>
-                {callerName[0]?.toUpperCase() || '?'}
-              </Text>
+              {resolvedAvatarUrl && !avatarFailed ? (
+                <Image
+                  source={{ uri: resolvedAvatarUrl }}
+                  style={styles.avatarImageLarge}
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : (
+                <Text style={styles.avatarTextLarge}>
+                  {callerName[0]?.toUpperCase() || '?'}
+                </Text>
+              )}
             </View>
 
             <Text style={styles.callerName}>
@@ -966,7 +1068,7 @@ export default function CallScreen() {
 
             <Text style={styles.voiceLabel}>
               {remoteUid === null
-                ? 'Conectando con el contacto...'
+                ? (isCaller ? `Llamando a ${callerName}...` : `Conectando con ${callerName}...`)
                 : 'Llamada de voz conectada'}
             </Text>
           </View>
@@ -1192,6 +1294,7 @@ const styles = StyleSheet.create({
     borderWidth: 5,
     height: 152,
     justifyContent: 'center',
+    overflow: 'hidden',
     shadowColor: '#8D9ABE',
     shadowOffset: {
       height: 10,
@@ -1199,6 +1302,10 @@ const styles = StyleSheet.create({
     },
     shadowOpacity: 0.24,
     shadowRadius: 18,
+    width: 152,
+  },
+  avatarImageLarge: {
+    height: 152,
     width: 152,
   },
   avatarTextLarge: {
@@ -1243,6 +1350,11 @@ const styles = StyleSheet.create({
     borderRadius: 42,
     height: 84,
     justifyContent: 'center',
+    overflow: 'hidden',
+    width: 84,
+  },
+  avatarImage: {
+    height: 84,
     width: 84,
   },
   avatarText: {

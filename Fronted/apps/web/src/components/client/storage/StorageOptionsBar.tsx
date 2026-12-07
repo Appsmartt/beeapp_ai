@@ -6,6 +6,8 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Lock,
+  Share2,
+  Trash2,
 } from 'lucide-react';
 
 export type StorageFilter =
@@ -13,7 +15,9 @@ export type StorageFilter =
   | 'recent'
   | 'docs'
   | 'media'
-  | 'protected';
+  | 'shared'
+  | 'protected'
+  | 'trash';
 
 interface StorageOptionsBarProps {
   filter: StorageFilter;
@@ -42,13 +46,23 @@ const NAV_ITEMS: {
   },
   {
     id: 'media',
-    label: 'Fotos y Videos',
+    label: 'Fotos, Videos y Audio',
     icon: ImageIcon,
+  },
+  {
+    id: 'shared',
+    label: 'Compartidos conmigo',
+    icon: Share2,
   },
   {
     id: 'protected',
     label: 'Protegidos con PIN',
     icon: Lock,
+  },
+  {
+    id: 'trash',
+    label: 'Papelera',
+    icon: Trash2,
   },
 ];
 
@@ -57,7 +71,7 @@ export default function StorageOptionsBar({
   onSelectFilter,
 }: StorageOptionsBarProps) {
   return (
-    <div className="flex w-[56px] shrink-0 select-none flex-col items-center gap-3 border-r border-neutral-200 bg-white py-4">
+    <div className="hidden w-[56px] shrink-0 select-none flex-col items-center gap-3 border-r border-neutral-200 bg-white py-4 lg:flex">
       <div className="flex w-full flex-col items-center gap-3">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;

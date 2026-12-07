@@ -30,6 +30,10 @@ export interface BusinessItem {
   serviceModalities: string[];
   products: BusinessProduct[];
   services: BusinessService[];
+  publicationStatus?: 'published' | 'paused' | 'archived' | 'suspended' | 'draft';
+  offerType?: 'products' | 'services' | 'mixed';
+  logoUrl?: string | null;
+  isVerified?: boolean;
 }
 
 export function formatPrice(price: string | number): string {

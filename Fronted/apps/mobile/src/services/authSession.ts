@@ -1,9 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import {
   adoptSupabaseSession,
   ApiRequestError,
+  clearRequestCache,
   getCurrentProfile,
+  getSupabase,
+  mapAuthSession,
   notifyUnauthorizedAuthenticatedRequest,
+  readLiveSupabaseSession,
   refreshSession,
   revokeDeviceSession,
   signOutSupabase,
@@ -20,11 +25,89 @@ import {
 import { clearChatInboxCache } from './chatInboxCache';
 import { clearChatMessageSnapshots } from './chatMessageSnapshotCache';
 import { clearChatAvatarCache } from './chatAvatarCache';
+import { clearImageDiskCache } from './imageDiskCache';
+import { clearSideMenuProfileSnapshot } from './sideMenuProfileCache';
 import { clearChatConversationsCache } from '../stores/chatStore';
+import { clearNotesStore } from '../stores/notesStore';
+import { clearStorageStore } from '../stores/storageStore';
+import { clearCalendarStore } from '../stores/calendarStore';
+
+let cachedAuthUserId: string | null = null;
+type AuthSessionListener = (session: PersistedAuthSession | null) => void;
+const authSessionListeners = new Set<AuthSessionListener>();
+
+export function subscribeAuthSession(
+  listener: AuthSessionListener,
+): () => void {
+  authSessionListeners.add(listener);
+  return () => {
+    authSessionListeners.delete(listener);
+  };
+}
+
+function notifyAuthSessionListeners(
+  session: PersistedAuthSession | null,
+): void {
+  authSessionListeners.forEach((listener) => {
+    try {
+      listener(session);
+    } catch {
+      // Un listener defectuoso no debe impedir notificar al resto.
+    }
+  });
+}
+
+export function getCachedAuthUserId(): string | null {
+  return cachedAuthUserId;
+}
+
+function rememberAuthUserId(userId: string | null): void {
+  cachedAuthUserId = userId?.trim() || null;
+}
+
+async function clearListCaches(): Promise<void> {
+  await Promise.all([
+    clearRequestCache(),
+    clearNotesStore(),
+    clearStorageStore(),
+    clearCalendarStore(),
+    clearImageDiskCache(),
+    clearSideMenuProfileSnapshot(),
+  ]);
+}
 
 const AUTH_SESSION_KEY = 'beeapp.auth.session';
 
-const REFRESH_MARGIN_MS = 60_000;
+/** Renueva la sesión unos minutos antes de que venza el access token. */
+const REFRESH_MARGIN_MS = 5 * 60_000;
+
+function isDefinitiveRefreshFailure(
+  error: unknown,
+): boolean {
+  if (!(error instanceof ApiRequestError)) {
+    return false;
+  }
+
+  return error.status === 401 || error.status === 403;
+}
+
+async function refreshSessionWithSupabase(
+  refreshToken: string,
+): Promise<PersistedAuthSession['session'] | null> {
+  try {
+    const response = await getSupabase().auth.refreshSession({
+      refresh_token: refreshToken,
+    });
+
+    if (response.error || !response.data.session) {
+      return null;
+    }
+
+    return mapAuthSession(response.data.session);
+  } catch {
+    return null;
+  }
+}
 
 export interface PersistedAuthSession {
   session: AuthSession;
@@ -77,9 +160,14 @@ export async function saveAuthSession(
     await Promise.all([
       clearChatInboxCache(),
       clearChatAvatarCache(),
+      clearImageDiskCache(),
+      clearSideMenuProfileSnapshot(),
       clearChatMessageSnapshots(),
+      clearListCaches(),
     ]);
   }
+
+  rememberAuthUserId(authSession.user.id);
 
   await SecureStore.setItemAsync(
     AUTH_SESSION_KEY,
@@ -91,6 +179,50 @@ export async function saveAuthSession(
   } catch {
     // La sesión local sigue válida si Supabase todavía no está listo.
   }
+
+  notifyAuthSessionListeners(authSession);
+}
+
+/**
+ * La sesión guardada por la app y la del cliente de Supabase se renuevan
+ * por separado. Si difieren, gana la de Supabase, que es la que rotó el
+ * refresh token más recientemente.
+ */
+async function reconcileWithLiveSession(
+  persisted: PersistedAuthSession,
+): Promise<PersistedAuthSession> {
+  let live: Awaited<ReturnType<typeof readLiveSupabaseSession>> = null;
+
+  try {
+    live = await readLiveSupabaseSession();
+  } catch {
+    return persisted;
+  }
+
+  if (!live?.refresh_token) {
+    return persisted;
+  }
+
+  const storedExpiresAt = persisted.session.expires_at ?? 0;
+  const liveExpiresAt = live.expires_at ?? 0;
+  const differs = (
+    live.refresh_token !== persisted.session.refresh_token
+    || live.access_token !== persisted.session.access_token
+  );
+
+  if (!differs || liveExpiresAt < storedExpiresAt) {
+    return persisted;
+  }
+
+  const reconciled: PersistedAuthSession = {
+    session: live,
+    user: persisted.user,
+    deviceSessionId: persisted.deviceSessionId ?? null,
+  };
+
+  await saveAuthSession(reconciled);
+
+  return reconciled;
 }
 
 export async function getAuthSession(): Promise<
@@ -128,13 +260,9 @@ export async function getAuthSession(): Promise<
         : null,
     };
 
-    try {
-      await adoptSupabaseSession(restored.session);
-    } catch {
-      // Se reintenta en el próximo refresh.
-    }
+    rememberAuthUserId(restored.user.id);
 
-    return restored;
+    return reconcileWithLiveSession(restored);
   } catch {
     await clearAuthSession();
     return null;
@@ -150,9 +278,11 @@ export async function refreshAuthSession(): Promise<
     return null;
   }
 
+  const refreshToken = persistedSession.session.refresh_token;
+
   try {
     const refreshedResponse = await refreshSession({
-      refresh_token: persistedSession.session.refresh_token,
+      refresh_token: refreshToken,
     });
 
     const refreshedSession: PersistedAuthSession = {
@@ -165,21 +295,72 @@ export async function refreshAuthSession(): Promise<
 
     return refreshedSession;
   } catch (error) {
-    if (
-      error instanceof ApiRequestError
-      && (
-        error.status === 400
-        || error.status === 401
-        || error.status === 403
-      )
-    ) {
-      await clearAuthSession();
-      notifyUnauthorizedAuthenticatedRequest(error);
-      return null;
+    if (!isDefinitiveRefreshFailure(error)) {
+      return persistedSession;
     }
 
-    throw error;
+    const fallbackSession = await refreshSessionWithSupabase(
+      refreshToken,
+    );
+
+    if (fallbackSession) {
+      const refreshedSession: PersistedAuthSession = {
+        session: fallbackSession,
+        user: persistedSession.user,
+        deviceSessionId: persistedSession.deviceSessionId ?? null,
+      };
+
+      await saveAuthSession(refreshedSession);
+
+      return refreshedSession;
+    }
+
+    await clearAuthSession();
+
+    if (error instanceof ApiRequestError) {
+      notifyUnauthorizedAuthenticatedRequest(error);
+    }
+
+    return null;
   }
+}
+
+export async function saveVerifiedMobileSession(
+  stored: PersistedAuthSession,
+): Promise<PersistedAuthSession> {
+  const supabase = getSupabase();
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error || !session || session.user.id !== stored.user.id || !session.user.phone_confirmed_at) {
+    throw new Error('No se pudo comprobar la sesión del celular verificado.');
+  }
+
+  let deviceSessionId = stored.deviceSessionId;
+  if (deviceSessionId) {
+    const { data: active, error: checkError } = await supabase.rpc('has_active_device');
+    if (checkError) throw new Error('No fue posible verificar este dispositivo.');
+    if (!active) deviceSessionId = null;
+  }
+
+  if (!deviceSessionId) {
+    const { data, error: deviceError } = await supabase.rpc('register_device_session', {
+      p_device_name: 'Buddy AI',
+      p_platform: Platform.OS,
+      p_device_type: 'MOBILE',
+      p_user_agent: 'buddy-ai-mobile',
+    });
+    if (deviceError || typeof data !== 'string' || !data) {
+      throw new Error('No fue posible activar este dispositivo. Inténtalo de nuevo.');
+    }
+    deviceSessionId = data;
+  }
+
+  const verifiedSession = {
+    session: mapAuthSession(session),
+    user: { ...stored.user, phone: session.user.phone ?? null },
+    deviceSessionId,
+  };
+  await saveAuthSession(verifiedSession);
+  return verifiedSession;
 }
 
 export async function getValidAuthSession(): Promise<
@@ -218,6 +399,31 @@ export async function validateStoredAuthSession(): Promise<
       error instanceof ApiRequestError
       && error.status === 401
     ) {
+      const refreshed = await refreshAuthSession();
+
+      if (refreshed) {
+        try {
+          await getCurrentProfile(
+            getSessionCredentials(refreshed),
+          );
+
+          return 'valid';
+        } catch (retryError) {
+          if (
+            retryError instanceof ApiRequestError
+            && retryError.status === 401
+          ) {
+            return 'revoked';
+          }
+
+          return 'unknown';
+        }
+      }
+
+      if (await getAuthSession()) {
+        return 'unknown';
+      }
+
       return 'revoked';
     }
 
@@ -225,6 +431,20 @@ export async function validateStoredAuthSession(): Promise<
     // conservar la sesión local y no expulsar al usuario.
     return 'unknown';
   }
+}
+
+export async function recoverAuthSessionAfterUnauthorized(): Promise<
+  boolean
+> {
+  const refreshed = await refreshAuthSession();
+
+  if (refreshed) {
+    return true;
+  }
+
+  const stillStored = await getAuthSession();
+
+  return Boolean(stillStored);
 }
 
 
@@ -283,13 +503,18 @@ export async function clearAuthSession(): Promise<void> {
     // Cerrar la sesión local aunque Supabase no responda.
   }
 
+  rememberAuthUserId(null);
+  notifyAuthSessionListeners(null);
   await clearChatConversationsCache();
   const results = await Promise.allSettled([
     SecureStore.deleteItemAsync(AUTH_SESSION_KEY),
     clearAppLockConfig(),
     clearChatInboxCache(),
     clearChatAvatarCache(),
+    clearImageDiskCache(),
+    clearSideMenuProfileSnapshot(),
     clearChatMessageSnapshots(),
+    clearListCaches(),
   ]);
 
   for (const result of results) {

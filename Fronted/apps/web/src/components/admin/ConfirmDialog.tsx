@@ -1,6 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
 
 interface ConfirmDialogProps {
@@ -26,10 +27,25 @@ export default function ConfirmDialog({
   onCancel,
   children,
 }: ConfirmDialogProps) {
-  if (!open) return null;
+  const [mounted, setMounted] = useState(false);
 
-  return (
-    <div className="confirm-dialog-overlay" onClick={onCancel}>
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onCancel]);
+
+  if (!open || !mounted) return null;
+
+  return createPortal(
+    <div className="confirm-dialog-overlay" onClick={onCancel} role="dialog" aria-modal="true">
       <div className="confirm-dialog" onClick={(event) => event.stopPropagation()}>
         <div className={`confirm-dialog-icon-wrap ${tone === 'danger' ? 'danger' : ''}`}>
           <AlertTriangle size={20} />
@@ -38,14 +54,15 @@ export default function ConfirmDialog({
         <p className="confirm-dialog-description">{description}</p>
         {children}
         <div className="confirm-dialog-actions">
-          <button className="confirm-dialog-btn-cancel" onClick={onCancel}>
+          <button type="button" className="confirm-dialog-btn-cancel" onClick={onCancel}>
             {cancelLabel}
           </button>
-          <button className={`confirm-dialog-btn-confirm ${tone === 'danger' ? 'danger' : ''}`} onClick={onConfirm}>
+          <button type="button" className={`confirm-dialog-btn-confirm ${tone === 'danger' ? 'danger' : ''}`} onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

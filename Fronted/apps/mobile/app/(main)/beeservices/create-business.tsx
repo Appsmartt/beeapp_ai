@@ -35,6 +35,7 @@ import { withExternalActivity } from '../../../src/services/locationPermissionAp
 import type {
   CommercialCategory,
   CommercialModality,
+  CommercialOfferKind,
   CommercialOfferType,
   CommercialProfileSocialLink,
 } from '@beeapp/shared-types';
@@ -51,7 +52,9 @@ import {
   buddyServicesMyBusinessesRoute,
 } from '../../../src/features/buddyservices/commercialRoutes';
 import {
+  createOwnedCatalog,
   createOwnedCommercialProfile,
+  createOwnedOffer,
   loadPublicCommercialCategories,
 } from '../../../src/services/commercialService';
 import {
@@ -156,6 +159,7 @@ export default function BuddyServicesCreateBusinessScreen() {
   >(null);
 
       const [categoryIds, setCategoryIds] = useState<string[]>([]);
+  const [categoryItemIds, setCategoryItemIds] = useState<string[]>([]);
   const [categoryDetailsById, setCategoryDetailsById] = useState<
     Record<string, CommercialCategory>
   >({});
@@ -189,6 +193,17 @@ const latestCategorySearchRequestRef = useRef(0);
   const [logo, setLogo] = useState<
     LocalCommercialLogo | null
   >(null);
+  const [firstOfferKind, setFirstOfferKind] = useState<
+    CommercialOfferKind
+  >('product');
+  const [firstOfferTitle, setFirstOfferTitle] = useState('');
+  const [firstOfferPrice, setFirstOfferPrice] = useState('');
+  const [createdBusinessId, setCreatedBusinessId] = useState<
+    string | null
+  >(null);
+  const [createdCatalogId, setCreatedCatalogId] = useState<
+    string | null
+  >(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   type RequiredFieldKey = (
     | 'displayName'
@@ -196,6 +211,8 @@ const latestCategorySearchRequestRef = useRef(0);
     | 'city'
     | 'categories'
     | 'modalities'
+    | 'firstOfferTitle'
+    | 'firstOfferPrice'
   );
 
   const [fieldErrors, setFieldErrors] = useState<
@@ -252,17 +269,49 @@ const latestCategorySearchRequestRef = useRef(0);
     [categoryDetailsById, categoryIds],
   );
 
+  const parentCategories = useMemo(
+    () => categories.filter((category) => !category.parent_id),
+    [categories],
+  );
+
+  const itemsByParentId = useMemo(() => {
+    const map = new Map<string, CommercialCategory[]>();
+    categories.forEach((category) => {
+      if (!category.parent_id) return;
+      const list = map.get(category.parent_id) ?? [];
+      list.push(category);
+      map.set(category.parent_id, list);
+    });
+    return map;
+  }, [categories]);
+
   const filteredCategories = useMemo(
-() => categories.filter((category) => (
-category.name.toLocaleLowerCase("es-CO").includes(
-normalizedCategorySearchQuery,
-)
-)),
-[
-categories,
-normalizedCategorySearchQuery,
-],
-);
+    () => parentCategories.filter((category) => {
+      if (!normalizedCategorySearchQuery) return true;
+      if (category.name.toLocaleLowerCase('es-CO').includes(normalizedCategorySearchQuery)) {
+        return true;
+      }
+      const children = itemsByParentId.get(category.id) ?? [];
+      return children.some((child) => (
+        child.name.toLocaleLowerCase('es-CO').includes(normalizedCategorySearchQuery)
+      ));
+    }),
+    [
+      parentCategories,
+      itemsByParentId,
+      normalizedCategorySearchQuery,
+    ],
+  );
+
+  const selectedParentCategoriesWithItems = useMemo(
+    () => selectedCategories
+      .map((cat) => ({
+        category: cat,
+        items: itemsByParentId.get(cat.id) ?? [],
+      }))
+      .filter((entry) => entry.items.length > 0),
+    [selectedCategories, itemsByParentId],
+  );
 
 const totalSelectedCategories = (
     categoryIds.length + newCategoryNames.length
@@ -301,9 +350,8 @@ const totalSelectedCategories = (
 
     const loadCategories = () => {
       void loadPublicCommercialCategories({
-        offer_type: offerType,
-        ...(search.length >= 2 ? { search } : {}),
-        limit: 5,
+        ...(offerType === 'mixed' ? {} : { offer_type: offerType }),
+        limit: 500,
       }).then((response) => {
         if (latestCategorySearchRequestRef.current !== requestId) {
           return;
@@ -343,7 +391,12 @@ const totalSelectedCategories = (
   useEffect(() => {
     if (offerType === 'mixed') {
       setNewCategoryNames([]);
+      return;
     }
+
+    setFirstOfferKind(
+      offerType === 'services' ? 'service' : 'product',
+    );
   }, [offerType]);
 
   useEffect(() => {
@@ -462,8 +515,12 @@ const totalSelectedCategories = (
     const category = categories.find((item) => item.id === categoryId);
 
     if (categoryIds.includes(categoryId)) {
+      const childIds = new Set((itemsByParentId.get(categoryId) ?? []).map((item) => item.id));
       setCategoryIds((currentCategoryIds) => (
         currentCategoryIds.filter((value) => value !== categoryId)
+      ));
+      setCategoryItemIds((currentItemIds) => (
+        currentItemIds.filter((value) => !childIds.has(value))
       ));
       setFormError(null);
       return;
@@ -495,9 +552,20 @@ const totalSelectedCategories = (
     categories,
     categoryIds,
     clearFieldError,
+    itemsByParentId,
     newCategoryNames.length,
     showCategoryLimitNotice,
   ]);
+
+  const toggleCategoryItem = useCallback((itemId: string) => {
+    setCategoryItemIds((current) => (
+      current.includes(itemId)
+        ? current.filter((value) => value !== itemId)
+        : [...current, itemId]
+    ));
+    clearFieldError('categories');
+    setFormError(null);
+  }, [clearFieldError]);
 
   const removeTemporaryCategory = useCallback((
     categoryName: string,
@@ -606,13 +674,43 @@ const totalSelectedCategories = (
       && newCategoryNames.length === 0
     ) {
       nextFieldErrors.categories = (
-        'Selecciona o crea al menos una categoría.'
+        'Selecciona al menos una categoría.'
+      );
+    } else if (
+      selectedParentCategoriesWithItems.length > 0
+      && categoryItemIds.length === 0
+    ) {
+      nextFieldErrors.categories = (
+        'Selecciona al menos un ítem dentro de las categorías elegidas.'
       );
     }
 
     if (modalities.length === 0) {
       nextFieldErrors.modalities = (
         'Selecciona al menos una modalidad.'
+      );
+    }
+
+    const normalizedFirstOfferTitle = firstOfferTitle.trim();
+    const parsedFirstOfferPrice = Number(
+      firstOfferPrice.replace(/[^\d]/g, ''),
+    );
+    const offerNoun = firstOfferKind === 'service'
+      ? 'servicio'
+      : 'producto';
+
+    if (!normalizedFirstOfferTitle) {
+      nextFieldErrors.firstOfferTitle = (
+        `Escribe el nombre del ${offerNoun} que vas a publicar.`
+      );
+    }
+
+    if (
+      !Number.isInteger(parsedFirstOfferPrice)
+      || parsedFirstOfferPrice < 1
+    ) {
+      nextFieldErrors.firstOfferPrice = (
+        'El precio debe ser mínimo de $1.'
       );
     }
 
@@ -662,6 +760,9 @@ const totalSelectedCategories = (
         offer_type: offerType,
         ...(categoryIds.length > 0
           ? { category_ids: categoryIds }
+          : {}),
+        ...(categoryItemIds.length > 0
+          ? { category_item_ids: categoryItemIds }
           : {}),
         ...(newCategoryNames.length > 0
           ? { new_category_names: newCategoryNames }
@@ -719,8 +820,62 @@ const totalSelectedCategories = (
         },
       );
 
-      await createOwnedCommercialProfile(
-        payload,
+      let profileId = createdBusinessId;
+
+      if (!profileId) {
+        const createdProfile = await createOwnedCommercialProfile(
+          payload,
+        );
+        profileId = createdProfile.profile.id;
+        setCreatedBusinessId(profileId);
+      }
+
+      let catalogId = createdCatalogId;
+
+      if (!catalogId) {
+        const createdCatalog = await createOwnedCatalog(
+          profileId,
+          {
+            name: firstOfferKind === 'service'
+              ? 'Servicios'
+              : 'Productos',
+            description: null,
+            sort_order: 0,
+            status: 'published',
+          },
+        );
+        catalogId = createdCatalog.catalog.id;
+        setCreatedCatalogId(catalogId);
+      }
+
+      const expectedOfferType = firstOfferKind === 'service' ? 'services' : 'products';
+      const matchedParent = selectedCategories.find((cat) => cat.offer_type === expectedOfferType)
+        ?? selectedCategories[0]
+        ?? null;
+      const matchedParentChildIds = matchedParent
+        ? new Set((itemsByParentId.get(matchedParent.id) ?? []).map((item) => item.id))
+        : new Set<string>();
+      const matchedItemId = categoryItemIds.find((id) => matchedParentChildIds.has(id))
+        ?? categoryItemIds[0]
+        ?? null;
+
+      await createOwnedOffer(
+        profileId,
+        {
+          catalog_id: catalogId,
+          offer_kind: firstOfferKind,
+          category_id: matchedParent?.id ?? null,
+          category_item_id: matchedItemId,
+          title: normalizedFirstOfferTitle,
+          description: null,
+          pricing_strategy: 'fixed',
+          base_price_amount: parsedFirstOfferPrice,
+          currency_code: 'COP',
+          is_available: true,
+          sort_order: 0,
+          status: 'published',
+          modalities,
+        },
       );
 
       router.replace(
@@ -736,13 +891,22 @@ const totalSelectedCategories = (
   }, [
     address,
     categoryIds,
+    categoryItemIds,
     city,
     countryCode,
+    createdBusinessId,
+    createdCatalogId,
     description,
     displayName,
+    firstOfferKind,
+    firstOfferPrice,
+    firstOfferTitle,
     isAddressPublic,
     isEmailPublic,
     isPhonePublic,
+    itemsByParentId,
+    selectedCategories,
+    selectedParentCategoriesWithItems.length,
     logo,
     locationReference,
     modalities,
@@ -1275,6 +1439,71 @@ const totalSelectedCategories = (
                 );
               })}
             </View>
+
+            {selectedParentCategoriesWithItems.length > 0 ? (
+              <View style={{ marginTop: 14, gap: 10 }}>
+                <Text
+                  style={{
+                    color: '#2D1A47',
+                    fontSize: 13,
+                    fontWeight: '800',
+                  }}
+                >
+                  Elige los ítems que ofreces *
+                </Text>
+                {selectedParentCategoriesWithItems.map(({ category, items }) => (
+                  <View key={category.id} style={{ gap: 6 }}>
+                    <Text
+                      style={{
+                        color: '#6C5A86',
+                        fontSize: 12,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {category.name}
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {items.map((item) => {
+                        const isItemSelected = categoryItemIds.includes(item.id);
+                        return (
+                          <TouchableOpacity
+                            key={item.id}
+                            accessibilityLabel={`Ítem: ${item.name}`}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: isItemSelected }}
+                            activeOpacity={0.82}
+                            disabled={isSubmitting}
+                            onPress={() => toggleCategoryItem(item.id)}
+                            style={{
+                              alignItems: 'center',
+                              backgroundColor: isItemSelected ? '#6025D2' : '#F8F5FC',
+                              borderColor: isItemSelected ? '#6025D2' : '#D8C7EE',
+                              borderRadius: 99,
+                              borderWidth: 1,
+                              flexDirection: 'row',
+                              paddingHorizontal: 11,
+                              paddingVertical: 7,
+                            }}
+                          >
+                            {isItemSelected ? <Check color="#FFFFFF" size={13} /> : null}
+                            <Text
+                              style={{
+                                color: isItemSelected ? '#FFFFFF' : '#4E3B68',
+                                fontSize: 12,
+                                fontWeight: '700',
+                                marginLeft: isItemSelected ? 5 : 0,
+                              }}
+                            >
+                              {item.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
 
             {offerType !== 'mixed'
               && normalizedNewCategoryName
@@ -1866,6 +2095,154 @@ const totalSelectedCategories = (
           links={socialLinks}
           onChange={setSocialLinks}
         />
+
+        <Text
+          style={{
+            color: '#261743',
+            fontSize: 15,
+            fontWeight: '800',
+            marginTop: 24,
+          }}
+        >
+          {offerType === 'services'
+            ? 'Publica tu primer servicio'
+            : offerType === 'mixed'
+              ? 'Publica tu primer producto o servicio'
+              : 'Publica tu primer producto'}
+        </Text>
+
+        <Text
+          style={{
+            color: '#6E5A86',
+            fontSize: 13,
+            lineHeight: 18,
+            marginTop: 6,
+          }}
+        >
+          {offerType === 'services'
+            ? 'Para crear el negocio debes publicar al menos un servicio.'
+            : offerType === 'mixed'
+              ? 'Para crear el negocio debes publicar al menos un producto o un servicio.'
+              : 'Para crear el negocio debes publicar al menos un producto.'}
+        </Text>
+
+        {offerType === 'mixed' ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: 8,
+              marginTop: 14,
+            }}
+          >
+            {([
+              ['product', 'Producto'],
+              ['service', 'Servicio'],
+            ] as const).map(([value, label]) => {
+              const isSelected = firstOfferKind === value;
+
+              return (
+                <TouchableOpacity
+                  accessibilityLabel={label}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  activeOpacity={0.82}
+                  disabled={isSubmitting}
+                  key={value}
+                  onPress={() => setFirstOfferKind(value)}
+                  style={{
+                    backgroundColor: isSelected ? '#EBDCFD' : '#FFFFFF',
+                    borderColor: isSelected ? '#7427D5' : '#DCCBEE',
+                    borderRadius: 99,
+                    borderWidth: 1,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: isSelected ? '#54209E' : '#4E3B68',
+                      fontSize: 13,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+
+        <TextInput
+          accessibilityLabel={
+            firstOfferKind === 'service'
+              ? 'Nombre del servicio'
+              : 'Nombre del producto'
+          }
+          editable={!isSubmitting}
+          onChangeText={(value) => {
+            setFirstOfferTitle(value);
+            clearFieldError('firstOfferTitle');
+          }}
+          placeholder={
+            firstOfferKind === 'service'
+              ? 'Nombre del servicio'
+              : 'Nombre del producto'
+          }
+          placeholderTextColor="#A692B7"
+          style={{
+            backgroundColor: '#FFFFFF',
+            borderColor: fieldErrors.firstOfferTitle
+              ? '#B42318'
+              : '#DCCBEE',
+            borderRadius: 13,
+            borderWidth: fieldErrors.firstOfferTitle ? 2 : 1,
+            color: '#261743',
+            fontSize: 14,
+            marginTop: 14,
+            minHeight: 48,
+            paddingHorizontal: 13,
+          }}
+          value={firstOfferTitle}
+        />
+
+        {fieldErrors.firstOfferTitle ? (
+          <Text style={styles.fieldErrorText}>
+            {fieldErrors.firstOfferTitle}
+          </Text>
+        ) : null}
+
+        <TextInput
+          accessibilityLabel="Precio"
+          editable={!isSubmitting}
+          keyboardType="number-pad"
+          onChangeText={(value) => {
+            setFirstOfferPrice(value.replace(/[^\d]/g, ''));
+            clearFieldError('firstOfferPrice');
+          }}
+          placeholder="Precio en pesos"
+          placeholderTextColor="#A692B7"
+          style={{
+            backgroundColor: '#FFFFFF',
+            borderColor: fieldErrors.firstOfferPrice
+              ? '#B42318'
+              : '#DCCBEE',
+            borderRadius: 13,
+            borderWidth: fieldErrors.firstOfferPrice ? 2 : 1,
+            color: '#261743',
+            fontSize: 14,
+            marginTop: 12,
+            minHeight: 48,
+            paddingHorizontal: 13,
+          }}
+          value={firstOfferPrice}
+        />
+
+        {fieldErrors.firstOfferPrice ? (
+          <Text style={styles.fieldErrorText}>
+            {fieldErrors.firstOfferPrice}
+          </Text>
+        ) : null}
 
         <TouchableOpacity
           accessibilityLabel="Crear perfil comercial"

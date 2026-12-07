@@ -1,5 +1,7 @@
 'use client';
 
+import { showNotice } from '@/components/AppDialogs';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import React, { useEffect, useState, useRef } from 'react';
 import { User, Mail, Shield, Phone, AlertCircle, Camera, Check, RotateCcw } from 'lucide-react';
 import { updateCurrentWebProfile } from '@beeapp/api-client';
@@ -45,14 +47,14 @@ export default function AdminProfilePage() {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) {
-      alert('El nombre no puede estar vacío.');
+      await showNotice('El nombre no puede estar vacío.');
       return;
     }
     if (!isEmailValid || !email.trim()) {
-      alert('Ingresa un correo electrónico válido.');
+      await showNotice('Ingresa un correo electrónico válido.');
       return;
     }
 
@@ -73,7 +75,7 @@ export default function AdminProfilePage() {
         setSavedNombre(nombre.trim());
         setSavedEmail(email.trim());
         setSavedPhotoUrl(photoUrl);
-        setSaveFeedback('¡Perfil actualizado con éxito!');
+        void showAdminSuccess('Tu perfil de administrador se actualizó correctamente.', 'Perfil actualizado');
       })
       .catch((error: unknown) => {
         setSaveFeedback(error instanceof Error ? error.message : 'No fue posible guardar el perfil.');
@@ -104,7 +106,7 @@ export default function AdminProfilePage() {
       <form onSubmit={handleSave} className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
         
         {/* Header/Avatar Area with selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '20px', borderBottom: '1px solid #E9ECEF', paddingBottom: '20px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px', borderBottom: '1px solid #E9ECEF', paddingBottom: '20px' }}>
           <div style={{ position: 'relative' }}>
             <button
               type="button"
@@ -136,8 +138,8 @@ export default function AdminProfilePage() {
               style={{ display: 'none' }}
             />
           </div>
-          <div>
-            <h2 style={{ fontSize: '20px', fontWeight: '600', color: '#1A1A2E', margin: '0 0 4px 0' }}>
+          <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+            <h2 style={{ fontSize: '20px', fontWeight: '600', color: '#1A1A2E', margin: '0 0 4px 0', overflowWrap: 'anywhere' }}>
               {savedNombre}
             </h2>
             <span style={roleBadgeStyle}>
@@ -213,7 +215,7 @@ export default function AdminProfilePage() {
         </div>
 
         {/* Action Buttons */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', borderTop: '1px solid #E9ECEF', paddingTop: '20px', marginTop: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '12px', borderTop: '1px solid #E9ECEF', paddingTop: '20px', marginTop: '8px' }}>
           {hasChanges && (
             <button
               type="button"

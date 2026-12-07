@@ -4,12 +4,12 @@ import {
 } from 'react';
 import { useRouter } from 'expo-router';
 import {
-  Alert,
   ScrollView,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { appAlert } from '../feedback/appAlert';
 import {
   CameraView,
   useCameraPermissions,
@@ -22,8 +22,8 @@ import {
 import { colors } from '@beeapp/design-system';
 import {
   getDeviceSessions,
-  revokeAllDeviceSessions,
   revokeDeviceSession,
+  revokeEveryDeviceSession,
   scanQrLogin,
 } from '@beeapp/api-client';
 import type {
@@ -53,15 +53,18 @@ function formatLastSeen(value: string): string {
 function getChallengeToken(
   scannedValue: string,
 ): string | null {
-  const match = scannedValue.match(
-    /^beeapp:\/\/web-login\?token=([^&]+)$/,
-  );
+  const value = scannedValue.trim();
+  const match = value.match(/beeapp:\/\/web-login\?token=([^&\s]+)/i);
 
-  if (!match) {
-    return null;
+  if (match?.[1]) {
+    return decodeURIComponent(match[1]);
   }
 
-  return decodeURIComponent(match[1]);
+  if (/^[0-9a-f-]{36,}$/i.test(value)) {
+    return value;
+  }
+
+  return null;
 }
 
 
@@ -109,7 +112,7 @@ export default function DevicesScreen() {
 
       setDevices(response.devices);
     } catch (error) {
-      Alert.alert(
+      appAlert(
         'Error',
         error instanceof Error
           ? error.message
@@ -130,7 +133,7 @@ export default function DevicesScreen() {
         await requestCameraPermission();
 
       if (!permissionResult.granted) {
-        Alert.alert(
+        appAlert(
           'Permiso requerido',
           'Debes permitir el uso de la cámara para '
             + 'escanear el código QR.',
@@ -155,7 +158,7 @@ export default function DevicesScreen() {
     const challengeToken = getChallengeToken(data);
 
     if (!challengeToken) {
-      Alert.alert(
+      appAlert(
         'Código no válido',
         'Escanea el código QR mostrado por Buddy Web.',
       );
@@ -168,7 +171,7 @@ export default function DevicesScreen() {
 
       const credentials = await getCredentials();
 
-      const response = await scanQrLogin(
+      await scanQrLogin(
         credentials,
         {
           challenge_token: challengeToken,
@@ -179,12 +182,12 @@ export default function DevicesScreen() {
 
       await loadDevices();
 
-      Alert.alert(
-        'Sesión iniciada',
-        `Se inició sesión en ${response.device.device_name}.`,
+      appAlert(
+        'Escaneo aprobado',
+        'Tu teléfono aprobó el acceso. Continúa en la pantalla de Buddy Web.',
       );
     } catch (error) {
-      Alert.alert(
+      appAlert(
         'No se pudo iniciar sesión',
         error instanceof Error
           ? error.message
@@ -199,7 +202,7 @@ export default function DevicesScreen() {
   };
 
   const confirmSignOut = (device: DeviceSession) => {
-    Alert.alert(
+    appAlert(
       'Cerrar sesión',
       `¿Cerrar sesión en ${device.device_name}?`,
       [
@@ -228,7 +231,7 @@ export default function DevicesScreen() {
 
               await loadDevices();
             } catch (error) {
-              Alert.alert(
+              appAlert(
                 'Error',
                 error instanceof Error
                   ? error.message
@@ -242,7 +245,7 @@ export default function DevicesScreen() {
   };
 
   const confirmSignOutAll = () => {
-    Alert.alert(
+    appAlert(
       'Cerrar todas las sesiones',
       'Se cerrarán todas las sesiones vinculadas '
         + 'a tu cuenta, incluida esta.',
@@ -258,11 +261,11 @@ export default function DevicesScreen() {
             try {
               const credentials = await getCredentials();
 
-              await revokeAllDeviceSessions(credentials);
+              await revokeEveryDeviceSession(credentials);
               await clearAuthSession();
               appRouter.replace('/(auth)/login');
             } catch (error) {
-              Alert.alert(
+              appAlert(
                 'Error',
                 error instanceof Error
                   ? error.message

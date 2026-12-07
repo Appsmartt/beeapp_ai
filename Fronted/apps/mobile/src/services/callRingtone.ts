@@ -1,94 +1,51 @@
-import {
-  Audio,
-  type AVPlaybackStatus,
-} from 'expo-av';
+import { Audio } from 'expo-av';
+import { AppState, NativeModules, Platform } from 'react-native';
 
-const incomingCallSound = require(
-  '../assets/sounds/incoming_call.mp3',
-);
+const outgoingSound = require('../assets/sounds/outgoing_call.wav');
+const incomingSound = require('../assets/sounds/incoming_call.mp3');
+type Tone = 'incoming' | 'outgoing';
 
-let ringtone: Audio.Sound | null = null;
-let loadingRingtone: Promise<void> | null = null;
+let current: { owner: string; kind: Tone } | null = null;
+let player: Audio.Sound | null = null;
 
-function isLoaded(
-  status: AVPlaybackStatus,
-): status is AVPlaybackStatus & {
-  isLoaded: true;
-} {
-  return status.isLoaded;
+export async function stopCallTone(owner?: string): Promise<void> {
+  if (!current || (owner && owner !== current.owner)) return;
+  const playing = player;
+  const stopped = current;
+  player = null;
+  current = null;
+  if (stopped.kind === 'incoming' && Platform.OS === 'android') {
+    NativeModules.BuddyCalls?.stopRinging(stopped.owner);
+  }
+  await playing?.unloadAsync().catch(() => undefined);
 }
 
-export async function startIncomingCallRingtone(): Promise<void> {
-  if (ringtone) {
-    const status = await ringtone.getStatusAsync();
-
-    if (isLoaded(status) && !status.isPlaying) {
-      await ringtone.playAsync();
-    }
-
+export async function startCallTone(owner: string, kind: Tone): Promise<void> {
+  if (current?.owner === owner && current.kind === kind) return;
+  const stopping = stopCallTone();
+  const attempt = { owner, kind };
+  current = attempt;
+  await stopping;
+  if (current !== attempt || AppState.currentState !== 'active') {
+    if (current === attempt) current = null;
     return;
   }
-
-  if (loadingRingtone) {
-    return loadingRingtone;
-  }
-
-  loadingRingtone = (async () => {
-    try {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: false,
-        staysActiveInBackground: false,
-      });
-
-      const created = await Audio.Sound.createAsync(
-        incomingCallSound,
-        {
-          shouldPlay: true,
-          isLooping: true,
-          volume: 1.0,
-        },
-      );
-
-      ringtone = created.sound;
-
-      console.log('[VOX] Ringtone entrante iniciado.');
-    } catch (error) {
-      console.warn(
-        '[VOX] No fue posible iniciar ringtone entrante.',
-        error,
-      );
-
-      ringtone = null;
-    } finally {
-      loadingRingtone = null;
-    }
-  })();
-
-  return loadingRingtone;
-}
-
-export async function stopIncomingCallRingtone(): Promise<void> {
-  const currentRingtone = ringtone;
-
-  ringtone = null;
-
-  if (!currentRingtone) {
+  if (kind === 'incoming' && Platform.OS === 'android' && NativeModules.BuddyCalls) {
+    NativeModules.BuddyCalls.startRinging(owner);
     return;
   }
-
   try {
-    await currentRingtone.stopAsync();
+    const { sound } = await Audio.Sound.createAsync(
+      kind === 'incoming' ? incomingSound : outgoingSound,
+      { isLooping: true, volume: 0.65 },
+    );
+    if (current !== attempt) {
+      await sound.unloadAsync();
+      return;
+    }
+    player = sound;
+    await sound.playAsync();
   } catch {
-    // Puede haberse detenido o descargado previamente.
+    if (current === attempt) await stopCallTone(owner);
   }
-
-  try {
-    await currentRingtone.unloadAsync();
-  } catch {
-    // La limpieza no debe afectar aceptar/rechazar/cerrar el modal.
-  }
-
-  console.log('[VOX] Ringtone entrante detenido.');
 }

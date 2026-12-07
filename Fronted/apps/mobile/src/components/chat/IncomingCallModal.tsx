@@ -5,8 +5,8 @@ import {
 import type { AuthCredentials } from '@beeapp/shared-types';
 import {
   ActivityIndicator,
+  Image,
   Modal,
-  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -33,10 +33,8 @@ import {
 import {
   setActiveCallCredentials,
 } from '../../stores/activeCallStore';
-import {
-  startIncomingCallRingtone,
-  stopIncomingCallRingtone,
-} from '../../services/callRingtone';
+import { startCallTone, stopCallTone } from '../../services/callRingtone';
+import { checkCallPermissions, showCallPermissionSettings } from '../../services/callPermissions';
 import type {
   IncomingCall,
 } from '../../stores/incomingCallStore';
@@ -108,23 +106,26 @@ export default function IncomingCallModal({
   const [action, setAction] = useState<
     'accepting' | 'declining' | null
   >(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     setAction(null);
+    setAvatarFailed(false);
   }, [call?.callId]);
 
   useEffect(() => {
     if (!call) {
-      void stopIncomingCallRingtone();
       return;
     }
-
-    void startIncomingCallRingtone();
+    const { callId, expiresAt } = call;
+    void startCallTone(callId, 'incoming');
+    const timeout = setTimeout(() => onClose(callId), Math.max(0, expiresAt - Date.now()));
 
     return () => {
-      void stopIncomingCallRingtone();
+      clearTimeout(timeout);
+      void stopCallTone(callId);
     };
-  }, [call?.callId]);
+  }, [call?.callId, call?.expiresAt, onClose]);
 
   useEffect(() => {
     if (!call || !actorIdentityId || action) {
@@ -147,8 +148,8 @@ export default function IncomingCallModal({
           (auth) => getCallDetail(auth, currentCallId, actorIdentityId),
         );
 
-        if (!cancelled && !isJoinableStatus(detail.call?.status)) {
-          void stopIncomingCallRingtone();
+        if (!cancelled && (!isJoinableStatus(detail.call?.status) || detail.can_answer === false)) {
+          void stopCallTone(currentCallId);
           onClose(currentCallId);
         }
       } catch {
@@ -171,7 +172,7 @@ export default function IncomingCallModal({
   }, [call?.callId, actorIdentityId, action, onClose]);
 
   const closeUnavailableCall = () => {
-    void stopIncomingCallRingtone();
+    void stopCallTone(call?.callId);
     onClose(call?.callId);
   };
 
@@ -183,6 +184,12 @@ export default function IncomingCallModal({
     try {
       setAction('accepting');
 
+      try {
+        await checkCallPermissions(call.callType === 'video', true);
+      } catch (error) {
+        showCallPermissionSettings(error instanceof Error ? error.message : 'Revisa los permisos de llamada.');
+        return;
+      }
       const detail = await withIncomingCallSessionRetry(
         (auth) => (
           getCallDetail(
@@ -193,7 +200,7 @@ export default function IncomingCallModal({
         ),
       );
 
-      if (!isJoinableStatus(detail.call?.status)) {
+      if (!isJoinableStatus(detail.call?.status) || detail.can_answer === false) {
         onClose(call.callId);
         return;
       }
@@ -210,7 +217,7 @@ export default function IncomingCallModal({
         ),
       );
 
-      await stopIncomingCallRingtone();
+      await stopCallTone(call.callId);
       setActiveCallCredentials(credentials);
       onAccepted(call);
     } catch {
@@ -248,7 +255,7 @@ export default function IncomingCallModal({
        * porque la llamada deja de ser accionable desde este dispositivo.
        */
     } finally {
-      await stopIncomingCallRingtone();
+      await stopCallTone(call.callId);
       onClose(call.callId);
       setAction(null);
     }
@@ -267,9 +274,13 @@ export default function IncomingCallModal({
   );
   const callerName = call?.callerName || 'Un contacto';
 
+  if (!call) {
+    return null;
+  }
+
   return (
     <Modal
-      visible={Boolean(call)}
+      visible
       transparent
       animationType="fade"
       statusBarTranslucent
@@ -280,7 +291,13 @@ export default function IncomingCallModal({
           <View style={styles.handle} />
 
           <View style={styles.iconCircle}>
-            {isVideo ? (
+            {call.callerAvatarUrl && !avatarFailed ? (
+              <Image
+                source={{ uri: call.callerAvatarUrl }}
+                style={styles.avatarImage}
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : isVideo ? (
               <Video
                 size={30}
                 color={colors.neutral.white}
@@ -404,9 +421,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: 'rgba(34, 43, 67, 0.58)',
     flex: 1,
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
     paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'ios' ? 60 : 36,
+    paddingVertical: 24,
   },
   card: {
     alignItems: 'center',
@@ -439,6 +456,11 @@ const styles = StyleSheet.create({
     borderRadius: 38,
     height: 76,
     justifyContent: 'center',
+    overflow: 'hidden',
+    width: 76,
+  },
+  avatarImage: {
+    height: 76,
     width: 76,
   },
   eyebrow: {

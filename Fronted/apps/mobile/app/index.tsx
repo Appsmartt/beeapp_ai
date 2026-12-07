@@ -24,6 +24,7 @@ import {
 import {
   hasAppLockConfigured,
 } from '../src/stores/appLockStore';
+import { getActiveCallCredentials } from '../src/stores/activeCallStore';
 
 const {
   width: SCREEN_WIDTH,
@@ -116,6 +117,7 @@ export default function SplashScreen() {
 
     const resolveInitialRoute = async () => {
       const session = await getAuthSession();
+      if (getActiveCallCredentials()) return;
 
       if (!session) {
         router.replace('/(auth)/login');
@@ -124,6 +126,7 @@ export default function SplashScreen() {
 
       const appLockConfigured =
         await hasAppLockConfigured();
+      if (getActiveCallCredentials()) return;
 
       if (!appLockConfigured) {
         router.replace('/(auth)/app-lock-setup');

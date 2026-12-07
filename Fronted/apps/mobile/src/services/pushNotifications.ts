@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import type {
     NotificationClickEvent,
@@ -10,6 +10,7 @@ import {
     getValidSessionCredentials,
     } from './authSession';
 import {
+    getSupabase,
     registerPushDevice,
     } from '@beeapp/api-client';
 
@@ -23,7 +24,12 @@ type OneSignalApi = typeof import('react-native-onesignal').OneSignal;
 
 let lastRegisteredRegistrationKey = '';
 let registrationInFlight: Promise<string | null> | null = null;
+let registrationNeedsRefresh = false;
 let initialized = false;
+let oneSignalUserId: string | null = null;
+let configuredAppId = '';
+let configurationAttempt: Promise<void> | null = null;
+let nextConfigurationAttempt = 0;
 let openedSerial = 0;
 let deliveredOpenedSerial = 0;
 let lastOpened: PushData | null = null;
@@ -34,12 +40,27 @@ const openedListeners = new Set<PushHandler>();
 const callNotificationIds = new Map<string, number>();
 
 function getOneSignalAppId(): string {
-    return String(process.env.EXPO_PUBLIC_ONESIGNAL_APP_ID || '').trim();
+    const id = String(process.env.EXPO_PUBLIC_ONESIGNAL_APP_ID || '').trim();
+    return validAppId(id) ? id : configuredAppId;
 }
 
-/** false cuando el APK no trae App ID (OneSignal no inicializa). */
-export function isPushNotificationsConfigured(): boolean {
-    return Boolean(getOneSignalAppId());
+function validAppId(id: string): boolean {
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+}
+
+async function preparePushNotifications(): Promise<void> {
+    if (!getOneSignalAppId()) {
+        if (!configurationAttempt && Date.now() >= nextConfigurationAttempt) {
+            nextConfigurationAttempt = Date.now() + 30_000;
+            configurationAttempt = (async () => {
+                const { data } = await getSupabase().rpc('get_call_push_app_id');
+                const id = typeof data === 'string' ? data.trim() : '';
+                if (validAppId(id)) configuredAppId = id;
+            })().catch(() => undefined).finally(() => { configurationAttempt = null; });
+        }
+        await configurationAttempt;
+    }
+    initializePushNotifications();
 }
 
 function canUsePush(): boolean {
@@ -165,7 +186,27 @@ export function initializePushNotifications(): void {
         'click',
         handleClick,
     );
+    oneSignal.Notifications.addEventListener('permissionChange', () => {
+        void registerCurrentDeviceForPushNotifications();
+    });
+    oneSignal.User.pushSubscription.addEventListener('change', () => {
+        void registerCurrentDeviceForPushNotifications();
+    });
     initialized = true;
+}
+
+export async function requestPushNotificationPermission(): Promise<boolean> {
+    initializePushNotifications();
+    const oneSignal = getOneSignal();
+    if (oneSignal && initialized) {
+        return oneSignal.Notifications.requestPermission(false);
+    }
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 33) {
+        return await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        ) === PermissionsAndroid.RESULTS.GRANTED;
+    }
+    return Boolean(await NativeModules.BuddyCalls?.requestNotificationPermission?.());
 }
 
 export function subscribePushNotifications(handlers: {
@@ -203,6 +244,7 @@ export function subscribePushNotifications(handlers: {
 }
 
 export function dismissIncomingCallNotification(callId: string): void {
+    NativeModules.BuddyCalls?.dismissIncomingCall(callId);
     const oneSignal = getOneSignal();
 
     if (!oneSignal || !initialized) {
@@ -217,12 +259,13 @@ export function dismissIncomingCallNotification(callId: string): void {
         return;
     }
 
-    oneSignal.Notifications.clearAll();
 }
 
 export function logoutPush(): void {
     lastRegisteredRegistrationKey = '';
     callNotificationIds.clear();
+    oneSignalUserId = null;
+    NativeModules.BuddyCalls?.setDeviceSession(null, null);
 
     const oneSignal = getOneSignal();
 
@@ -284,28 +327,12 @@ export async function registerCurrentDeviceForPushNotifications(): Promise<
     }
 
     if (registrationInFlight) {
+        registrationNeedsRefresh = true;
         return registrationInFlight;
     }
 
     registrationInFlight = (async () => {
         try {
-            initializePushNotifications();
-
-            const oneSignal = getOneSignal();
-            const appId = getOneSignalAppId();
-
-            if (!oneSignal || !appId || !initialized) {
-                return null;
-            }
-
-            const granted = await oneSignal.Notifications.requestPermission(
-                true,
-            );
-
-            if (!granted) {
-                return null;
-            }
-
             const authSession = await getAuthSession();
             const userId = String(authSession?.user?.id || '').trim();
             const deviceSessionId = String(
@@ -316,8 +343,41 @@ export async function registerCurrentDeviceForPushNotifications(): Promise<
                 return null;
             }
 
-            oneSignal.login(userId);
-            oneSignal.User.pushSubscription.optIn();
+            const native = NativeModules.BuddyCalls;
+            native?.setDeviceSession(deviceSessionId, process.env.EXPO_PUBLIC_SUPABASE_URL || null);
+            if (Platform.OS === 'ios' && native) {
+                const voip = await native.getVoipRegistration();
+                if (voip?.token && voip.environment) {
+                    await getSupabase().rpc('register_call_device', {
+                        p_device_id: deviceSessionId,
+                        p_platform: 'ios',
+                        p_token: voip.token,
+                        p_environment: voip.environment,
+                    });
+                }
+            }
+
+            await preparePushNotifications();
+            const oneSignal = getOneSignal();
+            if (!oneSignal || !initialized) return null;
+            if (oneSignalUserId !== userId) {
+                oneSignal.login(userId);
+                oneSignalUserId = userId;
+            }
+            const granted = await oneSignal.Notifications.getPermissionAsync();
+            if (!granted) {
+                if (Platform.OS === 'android' && native) {
+                    await getSupabase().rpc('register_call_device', {
+                        p_device_id: deviceSessionId,
+                        p_platform: 'android',
+                        p_token: null,
+                    });
+                }
+                return null;
+            }
+            if (!await oneSignal.User.pushSubscription.getOptedInAsync()) {
+                oneSignal.User.pushSubscription.optIn();
+            }
 
             for (
                 let attempt = 1;
@@ -369,6 +429,15 @@ export async function registerCurrentDeviceForPushNotifications(): Promise<
                         },
                     );
 
+                    if (Platform.OS === 'android' && native) {
+                        const result = await getSupabase().rpc('register_call_device', {
+                            p_device_id: deviceSessionId,
+                            p_platform: 'android',
+                            p_token: subscriptionId,
+                        });
+                        if (result.error) throw result.error;
+                    }
+
                     lastRegisteredRegistrationKey = registrationKey;
 
                     return subscriptionId;
@@ -389,6 +458,10 @@ export async function registerCurrentDeviceForPushNotifications(): Promise<
             return null;
         } finally {
             registrationInFlight = null;
+            if (registrationNeedsRefresh) {
+                registrationNeedsRefresh = false;
+                void registerCurrentDeviceForPushNotifications();
+            }
         }
     })();
 

@@ -1,11 +1,23 @@
 export { registerNativeUploader } from './nativeUpload';
 export * from './client';
 export {
+    LIST_CACHE_TTL,
+    clearRequestCache,
+    configureRequestCache,
+    getRequestCacheUserId,
+    readRequestCache,
+    readRequestCacheSync,
+    } from './requestCache';
+export {
     adoptSupabaseSession,
+    configureSupabaseAuthStorage,
     getSupabase,
+    mapAuthSession,
+    readLiveSupabaseSession,
     signOutSupabase,
     } from './supabase';
 export * from './accounts';
+export * from './phoneEnrollment';
 export * from './storage';
 export * from './statuses';
 export * from './notifications';
@@ -25,4 +37,7 @@ export * from './admin';
 export * from './directory';
 export * from './assistant';
 export * from './appSettings';
+export * from './billing';
 export * from './parityBackend';
+
+export * from './contactProfile';

@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
 
 import {
     buildAssistantChatConversation,
@@ -6,6 +6,7 @@ import {
     mergeAssistantInboxPreference,
 } from './gateway/assistant';
 import { handleCalendar } from './gateway/calendar';
+import { messageSenderColumns, resolveOwnedBusinessId } from './gateway/chatSender';
 import { handleCommercial } from './gateway/commercial';
 import {
     handleIntegrations,
@@ -26,6 +27,7 @@ import {
     } from './gateway/runtime';
 import { mapStorageFile as mapStoredFile } from './gateway/storage';
 import { handleStorage } from './gateway/storage';
+import { pendingRegistrationPhone, registrationPhone } from './phoneEnrollment';
 import { dispatchUpload as uploadThroughSupabase } from './gateway/uploads';
 import {
     mapStatusRowToStory,
@@ -34,6 +36,7 @@ import {
     } from './gateway/statusStories';
 import {
     getSupabase,
+    invokeAnonFunction,
     mapAuthSession,
     } from './supabase';
 
@@ -80,6 +83,10 @@ function friendlyAuthError(message: string, fallback: string): string {
 
 function friendlyOtpSmsError(message: string, fallback: string): string {
     const text = message.trim();
+
+    if (/signups? (?:are )?not allowed for otp|user not found/i.test(text)) {
+        return 'Si ya te registraste, entra con tu correo y contraseña para verificar tu celular y activar el acceso por SMS.';
+    }
 
     if (
         /21608|Primary Compliance Profile|unverified numbers|verified caller IDs/i
@@ -251,15 +258,84 @@ function pendingProfileVerificationRequirements(
     return pending;
 }
 
-async function loadProfile(
+function friendlyProfileLoadError(message: string): string {
+    const text = message.trim();
+
+    if (
+        /coerce the result to a single JSON object|JSON object requested/i
+            .test(text)
+    ) {
+        return (
+            'No encontramos la información de tu perfil. '
+            + 'Cierra sesión e inicia de nuevo; si persiste, contacta soporte.'
+        );
+    }
+
+    if (/permission denied|row-level security|42501/i.test(text)) {
+        return 'No tienes permiso para ver este perfil. Vuelve a iniciar sesión.';
+    }
+
+    return text || 'No fue posible cargar tu perfil.';
+}
+
+function parseAuthPhoneFields(user: User): {
+    phone_dial_code: string | null;
+    phone_number: string | null;
+} {
+    const meta = asJson(user.user_metadata);
+    let dial = profileText(meta.phone_dial_code) || null;
+    let number = profileText(meta.phone_number) || null;
+
+    if ((!dial || !number) && user.phone) {
+        const e164 = String(user.phone).replace(/\s/g, '');
+        const match = e164.match(/^\+(\d{1,3})(\d+)$/);
+
+        if (match) {
+            dial = match[1];
+            number = match[2];
+        }
+    }
+
+    if ((dial && !number) || (!dial && number)) {
+        return {
+            phone_dial_code: null,
+            phone_number: null,
+        };
+    }
+
+    return {
+        phone_dial_code: dial,
+        phone_number: number,
+    };
+}
+
+function newProfilePayloadFromUser(user: User): Json {
+    const meta = asJson(user.user_metadata);
+    const phone = parseAuthPhoneFields(user);
+
+    return {
+        id: user.id,
+        first_name: profileText(meta.first_name),
+        last_name: profileText(meta.last_name),
+        email: user.email ?? null,
+        phone_dial_code: phone.phone_dial_code,
+        phone_number: phone.phone_number,
+        role: 'USER',
+    };
+}
+
+function normalizeProfileVerificationStatus(value: unknown): string {
+    const raw = profileText(value).toLowerCase();
+    if (raw === 'verified' || raw === 'verificado') return 'verificado';
+    if (raw === 'pending' || raw === 'pending_review' || raw === 'en_revision') return 'en_revision';
+    if (raw === 'rejected' || raw === 'rechazado') return 'rechazado';
+    return 'no_solicitado';
+}
+
+async function enrichLoadedProfile(
     supabase: SupabaseClient,
-    userId: string,
-) {
-    const profile = unwrap(await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single());
+    profile: Json,
+): Promise<Json> {
     const links = Array.isArray(profile.social_links)
         ? profile.social_links
         : [];
@@ -270,11 +346,87 @@ async function loadProfile(
 
     return {
         ...profile,
+        verification_status: normalizeProfileVerificationStatus(profile.verification_status),
         social_links: links,
         avatar_url: profile.avatar_file_id
             ? avatarUrls.get(String(profile.avatar_file_id)) ?? null
             : null,
     };
+}
+
+async function ensureProfileRow(
+    supabase: SupabaseClient,
+    userId: string,
+): Promise<Json> {
+    const existing = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+
+    if (existing.error) {
+        throw new GatewayError(
+            friendlyProfileLoadError(existing.error.message),
+            400,
+        );
+    }
+
+    if (existing.data) {
+        return existing.data as Json;
+    }
+
+    const { data: authData, error: authError } = (
+        await supabase.auth.getUser()
+    );
+
+    if (authError || !authData.user || authData.user.id !== userId) {
+        throw new GatewayError(
+            'Tu sesión no es válida. Vuelve a iniciar sesión.',
+            401,
+        );
+    }
+
+    const inserted = await supabase
+        .from('profiles')
+        .insert(newProfilePayloadFromUser(authData.user))
+        .select('*')
+        .maybeSingle();
+
+    if (inserted.error) {
+        if (/duplicate key|unique constraint/i.test(inserted.error.message)) {
+            const retry = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', userId)
+                .maybeSingle();
+
+            if (retry.data) {
+                return retry.data as Json;
+            }
+        }
+
+        throw new GatewayError(
+            friendlyProfileLoadError(inserted.error.message),
+            400,
+        );
+    }
+
+    if (inserted.data) {
+        return inserted.data as Json;
+    }
+
+    throw new GatewayError(
+        'No pudimos preparar tu perfil. Cierra sesión e inténtalo de nuevo.',
+        500,
+    );
+}
+
+async function loadProfile(
+    supabase: SupabaseClient,
+    userId: string,
+): Promise<Json> {
+    const profile = await ensureProfileRow(supabase, userId);
+    return enrichLoadedProfile(supabase, profile);
 }
 
 function normalizeInboxRow(row: Json): Json {
@@ -310,6 +462,43 @@ function mapConversationKindToType(
     return 'direct';
 }
 
+async function edgeMessage(
+    error: unknown,
+    data: unknown,
+    fallback: string,
+): Promise<string> {
+    if (data && typeof data === 'object' && 'message' in data) {
+        const message = (data as { message?: unknown }).message;
+        if (typeof message === 'string' && message.trim()) {
+            return message;
+        }
+    }
+
+    const context = (error as { context?: { json?: () => Promise<unknown> } } | null)?.context;
+    if (context && typeof context.json === 'function') {
+        try {
+            const body = await context.json();
+            if (
+                body
+                && typeof body === 'object'
+                && 'message' in body
+                && typeof body.message === 'string'
+                && body.message.trim()
+            ) {
+                return body.message;
+            }
+        } catch {
+            // El cuerpo del error no siempre es JSON.
+        }
+    }
+
+    if (error instanceof Error && error.message && !/non-2xx/i.test(error.message)) {
+        return error.message;
+    }
+
+    return fallback;
+}
+
 async function handleQrLogin(
     method: string,
     path: string,
@@ -319,27 +508,32 @@ async function handleQrLogin(
     const payload = asJson(body);
 
     if (method === 'POST' && path === '/accounts/qr-login/challenges/') {
-        const created = await supabase.functions.invoke('qr-login', {
-            body: { action: 'create' },
-        });
-        if (created.error || !created.data) {
-            throw new GatewayError(created.error?.message || 'No fue posible crear el código.', 400);
+        try {
+            return await invokeAnonFunction('qr-login', {
+                action: 'create',
+                browser_nonce: payload.browser_nonce,
+            });
+        } catch (error) {
+            throw new GatewayError(
+                error instanceof Error ? error.message : 'No fue posible crear el código.',
+                400,
+            );
         }
-        return created.data;
     }
 
     const statusMatch = path.match(/^\/accounts\/qr-login\/challenges\/([^/]+)\/$/i);
     if (method === 'GET' && statusMatch) {
-        const status = await supabase.functions.invoke('qr-login', {
-            body: {
+        try {
+            return await invokeAnonFunction('qr-login', {
                 action: 'status',
                 challenge_token: decodeURIComponent(statusMatch[1]),
-            },
-        });
-        if (status.error || !status.data) {
-            throw new GatewayError(status.error?.message || 'No encontramos el código.', 404);
+            });
+        } catch (error) {
+            throw new GatewayError(
+                error instanceof Error ? error.message : 'No encontramos el código.',
+                404,
+            );
         }
-        return status.data;
     }
 
     if (method === 'POST' && path === '/accounts/qr-login/scan/') {
@@ -350,7 +544,14 @@ async function handleQrLogin(
             },
         });
         if (scanned.error || !scanned.data) {
-            throw new GatewayError(scanned.error?.message || 'No fue posible aprobar el acceso.', 400);
+            throw new GatewayError(
+                await edgeMessage(
+                    scanned.error,
+                    scanned.data,
+                    'No fue posible aprobar el acceso.',
+                ),
+                400,
+            );
         }
         return scanned.data;
     }
@@ -400,6 +601,7 @@ async function handleAccounts(
 
         return {
             message: 'Sesión iniciada.',
+            phone_to_verify: pendingRegistrationPhone(signed.data.user),
             session: mapAuthSession(signed.data.session),
             user: {
                 id: signed.data.user.id,
@@ -414,6 +616,9 @@ async function handleAccounts(
     }
 
     if (method === 'POST' && path === '/accounts/register/') {
+        if (!registrationPhone(String(payload.phone_dial_code || ''), String(payload.phone_number || ''))) {
+            throw new GatewayError('Revisa el indicativo y el número de celular.', 400);
+        }
         const signed = await supabase.auth.signUp({
             email: String(payload.email || ''),
             password: String(payload.password || ''),
@@ -483,6 +688,7 @@ async function handleAccounts(
     if (method === 'POST' && path === '/accounts/login/phone/request-otp/') {
         const { error } = await supabase.auth.signInWithOtp({
             phone: String(payload.phone || ''),
+            options: { shouldCreateUser: false },
         });
 
         if (error) {
@@ -542,6 +748,7 @@ async function handleAccounts(
     if (method === 'POST' && path === '/accounts/password-reset/request/') {
         const { error } = await supabase.auth.signInWithOtp({
             phone: String(payload.phone || ''),
+            options: { shouldCreateUser: false },
         });
 
         if (error) {
@@ -600,6 +807,41 @@ async function handleAccounts(
         return handleQrLogin(method, path, body);
     }
 
+    if (method === 'POST' && path === '/accounts/web-session/activate/') {
+        let activated: Record<string, unknown>;
+        try {
+            activated = await invokeAnonFunction('qr-login', {
+                action: 'activate',
+                challenge_token: payload.challenge_token,
+                browser_nonce: payload.browser_nonce,
+                phone_code: payload.phone_code,
+            });
+        } catch (error) {
+            throw new GatewayError(
+                error instanceof Error ? error.message : 'No fue posible activar la sesión web.',
+                400,
+            );
+        }
+
+        if (activated.status === 'PHONE_OTP_REQUIRED') {
+            return { status: 'PHONE_OTP_REQUIRED', phone_hint: String(activated.phone_hint || '') };
+        }
+        const session = asJson(activated.session);
+        if (!session.access_token || !session.refresh_token) {
+            throw new GatewayError('No fue posible activar la sesión web.', 400);
+        }
+
+        const { error } = await supabase.auth.setSession({
+            access_token: String(session.access_token),
+            refresh_token: String(session.refresh_token),
+        });
+        if (error) {
+            throw new GatewayError(error.message, 400);
+        }
+
+        return { status: 'SIGNED_IN' };
+    }
+
     const { supabase: authed, userId } = await requireClient();
 
     if (method === 'GET' && path === '/accounts/me/') {
@@ -633,6 +875,13 @@ async function handleAccounts(
 
         if (Array.isArray(payload.social_links)) {
             patch.social_links = payload.social_links;
+        }
+
+        if ('is_visible_in_network' in payload) {
+            const visible = payload.is_visible_in_network === true
+                || payload.is_visible_in_network === 'true';
+            patch.network_visibility = visible ? 'publico' : 'privado';
+            patch.is_public = visible;
         }
 
         if (Object.keys(patch).length > 0) {
@@ -700,6 +949,28 @@ async function handleAccounts(
             );
         }
 
+        const rawDocs = Array.isArray(payload.documents) ? payload.documents : [];
+        const cleanDocs = rawDocs
+            .map((item) => {
+                const rec = asJson(item);
+                const fileId = profileText(rec.file_id);
+                if (!fileId) return null;
+                return {
+                    file_id: fileId,
+                    name: profileText(rec.name) || 'Documento',
+                    mime_type: profileText(rec.mime_type) || null,
+                    doc_type: profileText(rec.doc_type) || 'Documento',
+                };
+            })
+            .filter((doc): doc is NonNullable<typeof doc> => Boolean(doc));
+
+        if (cleanDocs.length === 0) {
+            throw new GatewayError(
+                'Adjunta al menos un documento (PDF o imagen) para enviar tu solicitud.',
+                400,
+            );
+        }
+
         const businesses = unwrap(await authed
             .from('businesses')
             .select('display_name, custom_activity_text, description')
@@ -710,6 +981,7 @@ async function handleAccounts(
         );
         const submittedAt = new Date().toISOString();
         const settings = asJson(current.settings);
+        const note = profileText(payload.note) || null;
 
         unwrap(await authed
             .from('profiles')
@@ -722,6 +994,11 @@ async function handleAccounts(
                         submitted_at: submittedAt,
                         status: 'en_revision',
                         pending_requirements: pendingRequirements,
+                        document_file_id: cleanDocs[0].file_id,
+                        documents: cleanDocs,
+                        note,
+                        review_reason: null,
+                        cancelled_at: null,
                     },
                 },
             })
@@ -742,6 +1019,45 @@ async function handleAccounts(
 
         return {
             message: 'Solicitud de verificación enviada.',
+            profile: await loadProfile(authed, userId),
+        };
+    }
+
+    if (method === 'POST' && path === '/accounts/me/verification/cancel/') {
+        const current = unwrap(await authed
+            .from('profiles')
+            .select('*')
+            .eq('id', userId)
+            .single()) as Json;
+        const status = profileText(current.verification_status) || 'no_solicitado';
+
+        if (status !== 'en_revision') {
+            throw new GatewayError(
+                'Solo puedes cancelar una solicitud que esté en revisión.',
+                409,
+            );
+        }
+
+        const settings = asJson(current.settings);
+        const cancelledAt = new Date().toISOString();
+
+        unwrap(await authed
+            .from('profiles')
+            .update({
+                verification_status: 'no_solicitado',
+                settings: {
+                    ...settings,
+                    verification_request: {
+                        ...asJson(settings.verification_request),
+                        status: 'no_solicitado',
+                        cancelled_at: cancelledAt,
+                    },
+                },
+            })
+            .eq('id', userId));
+
+        return {
+            message: 'Solicitud de verificación cancelada.',
             profile: await loadProfile(authed, userId),
         };
     }
@@ -774,27 +1090,23 @@ async function handleAccounts(
     );
 
     if (method === 'DELETE' && deviceMatch) {
-        unwrap(await authed
-            .from('devices')
-            .update({
-                is_active: false,
-                revoked_at: new Date().toISOString(),
-            })
-            .eq('id', deviceMatch[1])
-            .eq('user_id', userId));
+        unwrap(await authed.rpc('revoke_device_session', {
+            p_device_id: deviceMatch[1],
+        }));
         return undefined;
     }
 
     if (method === 'DELETE' && path === '/accounts/me/devices/others/') {
-        unwrap(await authed
-            .from('devices')
-            .update({
-                is_active: false,
-                revoked_at: new Date().toISOString(),
-            })
-            .eq('user_id', userId)
-            .eq('is_active', true)
-            .neq('device_type', 'MOBILE'));
+        unwrap(await authed.rpc('revoke_device_sessions', {
+            p_include_current: false,
+        }));
+        return undefined;
+    }
+
+    if (method === 'DELETE' && path === '/accounts/me/devices/all/') {
+        unwrap(await authed.rpc('revoke_device_sessions', {
+            p_include_current: true,
+        }));
         return undefined;
     }
 
@@ -836,31 +1148,6 @@ async function handleAccounts(
         return { profile: await loadProfile(authed, userId) };
     }
 
-    if (method === 'POST' && path === '/accounts/web-session/activate/') {
-        const activated = await authed.functions.invoke('qr-login', {
-            body: {
-                action: 'activate',
-                challenge_token: payload.challenge_token,
-            },
-        });
-        const data = asJson(activated.data);
-        const session = asJson(data.session);
-
-        if (session.access_token && session.refresh_token) {
-            await authed.auth.setSession({
-                access_token: String(session.access_token),
-                refresh_token: String(session.refresh_token),
-            });
-        } else if (activated.error) {
-            throw new GatewayError(
-                activated.error.message || 'No fue posible activar la sesión web.',
-                400,
-            );
-        }
-
-        return undefined;
-    }
-
     if (method === 'POST' && path === '/accounts/web-session/logout/') {
         await authed.auth.signOut();
         return undefined;
@@ -875,21 +1162,28 @@ async function handleAccounts(
 
 
 
-function mapMessage(row: Json | null): Json {
+function mapMessage(row: Json | null, viewerUserId?: string): Json {
     const message = row || {};
     const attachments = asRows<Json>(message.attachments);
     const reactions = asRows<Json>(message.reactions);
+    const isVisibleAiBadge = message.ai_generated === true
+        && Boolean(viewerUserId)
+        && String(message.sender_id || '') === viewerUserId;
 
     return {
         ...message,
-        sender_identity_id: message.sender_id ?? null,
+        sender_identity_id: (
+            message.sender_business_id
+            ?? message.sender_id
+            ?? null
+        ),
         sender_user_id: message.sender_id ?? null,
         message_type: message.kind || 'text',
         body: message.body ?? '',
         attachment_file_id: attachments[0]?.file_id ?? null,
         reference_type: null,
         reference_id: null,
-        metadata: {},
+        metadata: isVisibleAiBadge ? { sent_by_ai: true } : {},
         sequence_number: Number(message.seq || 0),
         attachments,
         reactions,
@@ -973,7 +1267,7 @@ async function loadConversation(
         .single());
     const members = unwrap(await supabase
         .from('conversation_members')
-        .select('id, conversation_id, user_id, role, status, joined_at, last_read_at, pinned, muted')
+        .select('id, conversation_id, user_id, business_id, role, status, joined_at, last_read_at, pinned, muted')
         .eq('conversation_id', conversationId)) ?? [];
     const profiles = members.length
         ? unwrap(await supabase
@@ -981,13 +1275,31 @@ async function loadConversation(
             .select('id, first_name, last_name, avatar_file_id')
             .in('id', members.map((member: Json) => member.user_id))) ?? []
         : [];
+    const businessIds = (members as Json[])
+        .map((member) => member.business_id)
+        .filter((id): id is string => typeof id === 'string' && Boolean(id));
+    const businesses = businessIds.length
+        ? unwrap(await supabase
+            .from('businesses')
+            .select('id, display_name, logo_file_id')
+            .in('id', businessIds)) ?? []
+        : [];
     const byId = new Map((profiles as Json[]).map((profile) => [String(profile.id), profile]));
+    const businessById = new Map((businesses as Json[]).map((item) => [String(item.id), item]));
     const participants = (members as Json[]).map((member) => {
         const profile = byId.get(String(member.user_id));
+        const business = member.business_id
+            ? businessById.get(String(member.business_id))
+            : null;
+        const actingIdentityId = business
+            ? String(member.business_id)
+            : String(member.user_id);
+
         return {
             id: member.id,
             conversation_id: conversationId,
-            identity_id: member.user_id,
+            identity_id: actingIdentityId,
+            user_id: member.user_id,
             role: member.role === 'owner' ? 'owner' : member.role,
             joined_at: member.joined_at,
             left_at: member.status === 'left' ? member.joined_at : null,
@@ -1004,24 +1316,36 @@ async function loadConversation(
             is_pinned: member.pinned === true,
             created_at: member.joined_at,
             updated_at: member.joined_at,
-            identity: {
-                id: member.user_id,
-                identity_type: 'profile',
-                profile_id: member.user_id,
-                commercial_profile_id: null,
-                display_name: profile
-                    ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
-                    : 'Usuario',
-                avatar_file_id: profile?.avatar_file_id ?? null,
-                is_active: member.status === 'active',
-                is_available: true,
-            },
+            identity: business
+                ? {
+                    id: actingIdentityId,
+                    identity_type: 'commercial_profile',
+                    profile_id: null,
+                    commercial_profile_id: member.business_id,
+                    display_name: business.display_name || 'Negocio',
+                    avatar_file_id: business.logo_file_id ?? null,
+                    is_active: member.status === 'active',
+                    is_available: true,
+                }
+                : {
+                    id: actingIdentityId,
+                    identity_type: 'profile',
+                    profile_id: member.user_id,
+                    commercial_profile_id: null,
+                    display_name: profile
+                        ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
+                        : 'Usuario',
+                    avatar_file_id: profile?.avatar_file_id ?? null,
+                    is_active: member.status === 'active',
+                    is_available: true,
+                },
         };
     });
-    const mine = participants.find((item) => item.identity_id === userId) || null;
+    const mine = participants.find((item) => item.user_id === userId) || null;
 
     return {
         id: conversation.id,
+        business_id: conversation.business_id ?? null,
         conversation_type: mapConversationKindToType(conversation.kind),
         direct_key: null,
         created_by_identity_id: conversation.owner_id,
@@ -1055,21 +1379,31 @@ async function loadConversation(
 
 async function inboxRows(
     supabase: SupabaseClient,
+    userId: string,
     limit: number,
+    businessId: string | null = null,
 ): Promise<Json[]> {
     const raw = unwrap(await supabase.rpc('get_chat_inbox', {
         p_limit: limit,
+        p_business_id: businessId,
     }));
 
     const conversations = asRows<Json>(raw).map((row) => {
         const normalized = normalizeInboxRow(row);
+        const otherCommercialId = normalized.other_commercial_profile_id || null;
+        const otherProfileId = normalized.other_profile_id || null;
         return {
             ...normalized,
+            id: String(normalized.id),
+            conversation_business_id: normalized.conversation_business_id ?? null,
             conversation_type: mapConversationKindToType(
                 normalized.conversation_type,
             ),
-            other_identity_id: normalized.other_profile_id || null,
-            other_identity_type: normalized.other_profile_id ? 'profile' : null,
+            other_identity_id: otherCommercialId || otherProfileId,
+            other_identity_type: (
+                normalized.other_identity_type
+                || (otherProfileId ? 'profile' : null)
+            ),
             is_pinned: normalized.pinned === true,
             notifications_enabled: normalized.notifications_enabled !== false,
             other_logo_file_id: normalized.other_logo_file_id ?? null,
@@ -1081,8 +1415,17 @@ async function inboxRows(
         conversations.map((row) => row.other_logo_file_id),
     );
 
+    const memberships = conversations.length
+        ? unwrap(await supabase.from('conversation_members')
+            .select('conversation_id, archived')
+            .eq('user_id', userId)
+            .eq('status', 'active')
+            .in('conversation_id', conversations.map((row) => String(row.id)))) ?? []
+        : [];
+    const archiveByConversation = new Map(memberships.map((row) => [row.conversation_id, row.archived]));
     return conversations.map((row) => ({
         ...row,
+        is_archived: archiveByConversation.get(String(row.id)),
         avatar_url: row.other_logo_file_id
             ? avatarUrls.get(String(row.other_logo_file_id)) ?? null
             : null,
@@ -1108,7 +1451,12 @@ async function handleChat(
     if (method === 'GET' && path === '/chat/inbox/') {
         const limit = Number(query.get('limit') || 50);
         const before = query.get('before_last_message_at');
-        let conversations = await inboxRows(supabase, limit);
+        const businessId = await resolveOwnedBusinessId(
+            supabase,
+            userId,
+            query.get('identity_id'),
+        );
+        let conversations = await inboxRows(supabase, userId, limit, businessId);
         if (before) {
             conversations = conversations.filter((row) => (
                 String(row.last_message_at || '') < before
@@ -1132,7 +1480,12 @@ async function handleChat(
     if (method === 'GET' && path === '/chat/inbox/by-type/') {
         const limit = Number(query.get('limit') || 10);
         const kind = query.get('conversation_type') || 'direct';
-        const conversations = (await inboxRows(supabase, 100))
+        const businessId = await resolveOwnedBusinessId(
+            supabase,
+            userId,
+            query.get('identity_id'),
+        );
+        const conversations = (await inboxRows(supabase, userId, 100, businessId))
             .filter((row) => row.conversation_type === kind && row.is_pinned !== true)
             .slice(0, limit);
 
@@ -1144,6 +1497,14 @@ async function handleChat(
             has_more: false,
             next_before_sort_at: null,
             next_before_id: null,
+        };
+    }
+
+    if (method === 'GET' && path === '/chat/businesses/unread/') {
+        return {
+            businesses: asRows<Json>(unwrap(await supabase.rpc(
+                'get_business_chat_unread_counts',
+            ))),
         };
     }
 
@@ -1282,7 +1643,7 @@ async function handleChat(
     if (method === 'GET' && path === '/chat/group-invites/') {
         const members = unwrap(await supabase
             .from('conversation_members')
-            .select('*')
+            .select('*, conversations(id, name, kind)')
             .eq('user_id', userId)
             .eq('status', 'invited')) ?? [];
 
@@ -1290,6 +1651,10 @@ async function handleChat(
             invites: (members as Json[]).map((member) => ({
                 id: member.id,
                 conversation_id: member.conversation_id,
+                conversation: member.conversations ? {
+                    ...asJson(member.conversations),
+                    conversation_type: mapConversationKindToType(asJson(member.conversations).kind),
+                } : null,
                 invited_identity_id: userId,
                 invited_by_identity_id: null,
                 status: 'pending',
@@ -1312,8 +1677,10 @@ async function handleChat(
             .update({ status })
             .eq('id', inviteResponse[1])
             .eq('user_id', userId)
+            .eq('status', 'invited')
             .select('*')
-            .single());
+            .maybeSingle());
+        if (!member) throw new GatewayError('Esta invitación ya no está pendiente.', 404);
         const conversation = status === 'active'
             ? await loadConversation(supabase, member.conversation_id, userId)
             : null;
@@ -1348,6 +1715,24 @@ async function handleChat(
         return { participants: conversation.participants };
     }
 
+    const aiAutoReplyMatch = path.match(/^\/chat\/conversations\/([0-9a-f-]{36})\/ai-auto-reply\/$/i);
+    if (aiAutoReplyMatch && method === 'GET') {
+        const state = unwrap(await supabase.rpc('get_conversation_ai_auto_reply', {
+            p_conversation_id: aiAutoReplyMatch[1],
+        }));
+        return state;
+    }
+
+    if (aiAutoReplyMatch && method === 'PATCH') {
+        const state = unwrap(await supabase.rpc('set_conversation_ai_auto_reply', {
+            p_conversation_id: aiAutoReplyMatch[1],
+            p_enabled: payload.enabled === undefined ? null : payload.enabled,
+            p_resume: payload.resume === true,
+            p_clear_override: payload.clear_override === true,
+        }));
+        return state;
+    }
+
     const messagesMatch = path.match(/^\/chat\/conversations\/([0-9a-f-]{36})\/messages\/$/i);
     if (messagesMatch && method === 'GET') {
         const limit = Number(query.get('limit') || 50);
@@ -1360,7 +1745,7 @@ async function handleChat(
             .order('seq', { ascending: false })
             .limit(limit);
         if (before) request = request.lt('seq', Number(before));
-        const messages = (unwrap(await request) ?? []).map(mapMessage);
+        const messages = (unwrap(await request) ?? []).map((row) => mapMessage(row as Json, userId));
 
         return {
             conversation_id: messagesMatch[1],
@@ -1376,17 +1761,25 @@ async function handleChat(
         const attachments = payload.attachment_file_id
             ? [{ file_id: payload.attachment_file_id }]
             : [];
+        const sender = await messageSenderColumns(
+            supabase,
+            userId,
+            typeof payload.sender_identity_id === 'string'
+                ? payload.sender_identity_id
+                : null,
+        );
         const message = mapMessage(unwrap(await supabase
             .from('messages')
             .insert({
                 conversation_id: messagesMatch[1],
-                sender_id: userId,
+                sender_id: sender.sender_id,
+                sender_business_id: sender.sender_business_id,
                 body: payload.body || '',
                 kind: payload.message_type || 'text',
                 attachments,
             })
             .select('*')
-            .single()));
+            .single()), userId);
 
         return { message };
     }
@@ -1398,7 +1791,7 @@ async function handleChat(
                 .from('messages')
                 .select('*')
                 .eq('id', messageMatch[1])
-                .single())),
+                .single()), userId),
         };
     }
 
@@ -1682,6 +2075,22 @@ async function handleChat(
         return { category_ids: categoryIds };
     }
 
+    const archiveConversation = path.match(/^\/chat\/conversations\/([0-9a-f-]{36})\/archive\/$/i);
+    if (archiveConversation && method === 'PATCH') {
+        if (typeof payload.archived !== 'boolean') {
+            throw new GatewayError('Indica si deseas archivar el chat.', 400);
+        }
+        const membership = unwrap(await supabase.from('conversation_members')
+            .update({ archived: payload.archived })
+            .eq('conversation_id', archiveConversation[1])
+            .eq('user_id', userId)
+            .eq('status', 'active')
+            .select('conversation_id')
+            .maybeSingle());
+        if (!membership) throw new GatewayError('No perteneces a esa conversación.', 403);
+        return { archived: payload.archived };
+    }
+
     if (method === 'GET' && path === '/chat/pin-protections/') {
         const rows = unwrap(await supabase
             .from('conversation_members')
@@ -1761,21 +2170,50 @@ async function handleChat(
     );
 }
 
+function agoraParticipantUid(userId: string, isCaller: boolean, isDirect: boolean): number {
+    if (isCaller) return 1;
+    if (isDirect) return 2;
+    let hash = 0;
+    for (const character of userId) hash = Math.imul(31, hash) + character.charCodeAt(0);
+    return (hash >>> 0) % 2147483645 + 3;
+}
+
 async function agoraFor(
     supabase: SupabaseClient,
     channelName: string,
+    uid: number,
 ): Promise<Json> {
     const agora = await supabase.functions.invoke('agora-token', {
-        body: { channel_name: channelName, uid: 1 },
+        body: { channel_name: channelName, uid },
     });
+    if (agora.error || !agora.data?.app_id || !agora.data?.token) {
+        throw new GatewayError('No fue posible conectar con el servicio de llamadas.', 502);
+    }
 
     return {
-        app_id: agora.data?.app_id || '',
+        app_id: agora.data.app_id,
         channel_name: channelName,
-        uid: 1,
-        token: agora.data?.token || '',
-        expires_at: agora.data?.expires_in || 3600,
+        uid,
+        token: agora.data.token,
+        expires_at: agora.data.expires_in || 3600,
     };
+}
+
+function resolveAssignedAgoraUid(
+    detail: Json,
+    userId: string,
+    isCaller: boolean,
+    isDirect: boolean,
+): number {
+    const participant = asJson(detail.participant);
+    const directUid = Number(participant.agora_uid || 0);
+    if (Number.isInteger(directUid) && directUid > 0) return directUid;
+    const fromList = asRows(detail.participants)
+        .map(asJson)
+        .find((item) => item.user_id === userId || item.identity_id === userId);
+    const listUid = Number(fromList?.agora_uid || 0);
+    if (Number.isInteger(listUid) && listUid > 0) return listUid;
+    return agoraParticipantUid(userId, isCaller, isDirect);
 }
 
 async function handleCalls(
@@ -1794,6 +2232,13 @@ async function handleCalls(
             p_kind: payload.call_type === 'video' ? 'video' : 'audio',
         })));
         const channel = String(call.agora_channel_name || '');
+        let agora: Json;
+        try {
+            agora = await agoraFor(supabase, channel, 1);
+        } catch (error) {
+            await supabase.rpc('call_action', { p_call_id: call.id, p_action: 'cancel' });
+            throw error;
+        }
 
         return {
             call,
@@ -1805,21 +2250,15 @@ async function handleCalls(
             participants: asRows(call.participants),
             can_end_call: true,
             can_kick_participants: false,
-            agora: await agoraFor(supabase, channel),
+            agora,
+            display_name: typeof call.display_name === 'string' ? call.display_name : null,
+            avatar_file_id: typeof call.avatar_file_id === 'string' ? call.avatar_file_id : null,
         };
     }
 
     const activeMatch = path.match(/^\/calls\/conversations\/([0-9a-f-]{36})\/active\/$/i);
     if (method === 'GET' && activeMatch) {
-        const row = unwrap(await supabase
-            .from('calls')
-            .select('*')
-            .eq('conversation_id', activeMatch[1])
-            .in('status', ['ringing', 'active'])
-            .order('started_at', { ascending: false })
-            .limit(1)
-            .maybeSingle());
-        return row ? mapCallRow(row) : null;
+        return unwrap(await supabase.rpc('find_live_call', { p_conversation_id: activeMatch[1] }));
     }
 
     const historyMatch = path.match(/^\/calls\/conversations\/([0-9a-f-]{36})\/history\/$/i);
@@ -1840,8 +2279,9 @@ async function handleCalls(
 
     const detailMatch = path.match(/^\/calls\/([0-9a-f-]{36})\/$/i);
     if (method === 'GET' && detailMatch) {
-        return unwrap(await supabase.rpc('get_call_detail', {
+        return unwrap(await supabase.rpc('call_action', {
             p_call_id: detailMatch[1],
+            p_action: 'status',
         }));
     }
 
@@ -1849,53 +2289,71 @@ async function handleCalls(
     if (actionMatch && method === 'POST') {
         const [, callId, action] = actionMatch;
         const rpcAction: Record<string, string> = {
-            join: 'join',
+            join: 'accept',
+            heartbeat: 'heartbeat',
             leave: 'leave',
             end: 'end',
             decline: 'decline',
-            'confirm-joined': 'join',
+            miss: 'miss',
+            'confirm-joined': 'confirm',
             'cancel-join-attempt': 'cancel',
         };
         if (action === 'refresh-token') {
-            const detail = asJson(unwrap(await supabase.rpc('get_call_detail', {
+            const detail = asJson(unwrap(await supabase.rpc('call_action', {
                 p_call_id: callId,
+                p_action: 'token',
             })));
+            if (detail.device_can_connect === false || !['ringing', 'active'].includes(String(asJson(detail.call).status))) throw new GatewayError('La llamada ya terminó o está en otro dispositivo.', 409);
             const call = asJson(detail.call);
+            const uid = resolveAssignedAgoraUid(detail, userId, detail.can_end_call === true, call.conversation_type === 'direct');
             return {
                 ...detail,
                 participant: {
                     identity_id: userId,
-                    agora_uid: 1,
+                    agora_uid: uid,
                     status: 'joined',
                 },
-                agora: await agoraFor(supabase, String(call.agora_channel_name || '')),
+                agora: await agoraFor(supabase, String(call.agora_channel_name || ''), uid),
             };
         }
         const mapped = rpcAction[action];
         if (!mapped) {
             throw new GatewayError(`Acción de llamada no disponible: ${action}`, 501);
         }
-        const detail = asJson(unwrap(await supabase.rpc('call_action', {
+        let detail = asJson(unwrap(await supabase.rpc('call_action', {
             p_call_id: callId,
             p_action: mapped,
         })));
+        if (detail.device_can_connect === undefined && (action === 'join' || action === 'confirm-joined')) {
+            detail = asJson(unwrap(await supabase.rpc('call_action', { p_call_id: callId, p_action: 'join' })));
+        }
         if (action === 'join') {
+            if (detail.device_can_connect === false || !['ringing', 'active'].includes(String(asJson(detail.call).status))) throw new GatewayError('La llamada ya terminó o está en otro dispositivo.', 409);
             const call = asJson(detail.call);
+            const uid = resolveAssignedAgoraUid(detail, userId, detail.can_end_call === true, call.conversation_type === 'direct');
+            let agora: Json;
+            try {
+                agora = await agoraFor(supabase, String(call.agora_channel_name || ''), uid);
+            } catch (error) {
+                await supabase.rpc('call_action', { p_call_id: callId, p_action: 'cancel' });
+                throw error;
+            }
             return {
                 ...detail,
                 participant: {
                     identity_id: userId,
-                    agora_uid: 1,
+                    agora_uid: uid,
                     status: 'joined',
                 },
-                agora: await agoraFor(supabase, String(call.agora_channel_name || '')),
+                agora,
             };
         }
         if (action === 'confirm-joined') {
+            const uid = resolveAssignedAgoraUid(detail, userId, detail.can_end_call === true, asJson(detail.call).conversation_type === 'direct');
             return {
                 participant: {
                     identity_id: userId,
-                    agora_uid: 1,
+                    agora_uid: uid,
                     status: 'joined',
                 },
             };
@@ -1976,6 +2434,20 @@ async function statusFollowList(
     });
 }
 
+async function purgeExpiredStatuses(
+    supabase: SupabaseClient,
+): Promise<void> {
+    const { error } = await supabase.rpc('purge_expired_statuses');
+    if (error) {
+        return;
+    }
+}
+
+function statusIsExpired(row: Json): boolean {
+    const expiresAt = Date.parse(String(row.expires_at || ''));
+    return Number.isFinite(expiresAt) && expiresAt <= Date.now();
+}
+
 async function handleStatuses(
     method: string,
     path: string,
@@ -1987,6 +2459,7 @@ async function handleStatuses(
     const payload = asJson(body);
 
     if (method === 'GET' && path === '/statuses/feed/') {
+        await purgeExpiredStatuses(supabase);
         const limit = Number(query.get('limit') || 30);
         const followRows = asRows<Json>(unwrap(await supabase
             .from('contacts')
@@ -2058,10 +2531,13 @@ async function handleStatuses(
     }
 
     if (method === 'GET' && path === '/statuses/mine/') {
+        await purgeExpiredStatuses(supabase);
         const rows = unwrap(await supabase
             .from('statuses')
             .select('*')
             .eq('author_id', userId)
+            .is('archived_at', null)
+            .gt('expires_at', new Date().toISOString())
             .order('created_at', { ascending: false })) ?? [];
         const profile = unwrap(await supabase
             .from('profiles')
@@ -2147,7 +2623,10 @@ async function handleStatuses(
             .from('statuses')
             .select('*')
             .eq('id', statusMatch[1])
-            .single());
+            .maybeSingle());
+        if (!row || statusIsExpired(row)) {
+            throw new GatewayError('No encontramos ese estado.', 404);
+        }
         const profile = unwrap(await supabase
             .from('profiles')
             .select('id, first_name, last_name, avatar_file_id')
@@ -2238,7 +2717,7 @@ async function handleStatuses(
                 kind: 'text',
             })
             .select('*')
-            .single()));
+            .single()), userId);
 
         return {
             conversation: await loadConversation(supabase, conversationId, userId),
@@ -2289,11 +2768,11 @@ async function handleStatuses(
         const profiles = profileIds.length
             ? asRows<Json>(unwrap(await supabase
                 .from('profiles')
-                .select('id, avatar_file_id')
+                .select('id, avatar_file_id, occupation')
                 .in('id', profileIds))) ?? []
             : [];
-        const avatarByProfile = new Map(
-            profiles.map((profile) => [String(profile.id), profile.avatar_file_id]),
+        const profileById = new Map(
+            profiles.map((profile) => [String(profile.id), profile]),
         );
         const avatarUrls = await signedUrlsForFileIds(
             supabase,
@@ -2306,7 +2785,8 @@ async function handleStatuses(
             next_cursor: null,
             items: found.map((row) => {
                 const current = byUser.get(String(row.user_id));
-                const avatarFileId = avatarByProfile.get(String(row.user_id)) ?? null;
+                const profile = profileById.get(String(row.user_id));
+                const avatarFileId = profile?.avatar_file_id ?? null;
                 const avatarId = avatarFileId ? String(avatarFileId) : null;
 
                 return {
@@ -2315,6 +2795,9 @@ async function handleStatuses(
                     commercial_profile_id: null,
                     identity_id: row.user_id,
                     display_name: `${row.first_name || ''} ${row.last_name || ''}`.trim() || 'Usuario',
+                    occupation: profile?.occupation
+                        ? String(profile.occupation)
+                        : null,
                     avatar_file_id: avatarId,
                     avatar_url: avatarId
                         ? avatarUrls.get(avatarId) ?? null

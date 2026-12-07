@@ -17,6 +17,10 @@ import {
 import { ContactItem, CallLogItem } from '@/lib/client/contacts';
 import { loadCallLogs, loadDiscoverContacts } from '@/lib/client/liveData';
 import { ContactsTab } from './chatSections';
+import {
+  homeSearchEmptyCopy,
+  normalizeHomeSearchText,
+} from '../home/HomeSearchContext';
 
 interface ContactsPanelProps {
   contacts: ContactItem[];
@@ -25,6 +29,9 @@ interface ContactsPanelProps {
   selectedContactId?: string;
   onSelectContact: (contact: ContactItem) => void;
   onCreateContact: () => void;
+  onStartChat?: (contactName: string) => void;
+  onStartCall?: (contactName: string, video: boolean) => void;
+  homeSearchQuery?: string;
 }
 
 const callIconOf = (type: CallLogItem['type']) => {
@@ -45,6 +52,9 @@ export default function ContactsPanel({
   selectedContactId,
   onSelectContact,
   onCreateContact,
+  onStartChat,
+  onStartCall,
+  homeSearchQuery = '',
 }: ContactsPanelProps) {
   const currentTabKey = tab === 'calls' ? 'calls' : tab === 'discover' ? 'discover' : 'my_contacts';
   const [discoverContacts, setDiscoverContacts] = useState<ContactItem[]>([]);
@@ -59,8 +69,29 @@ export default function ContactsPanel({
     }
   }, [currentTabKey]);
 
-  const items: (ContactItem | CallLogItem)[] =
+  const baseItems: (ContactItem | CallLogItem)[] =
     currentTabKey === 'calls' ? callLogs : currentTabKey === 'discover' ? discoverContacts : contacts;
+
+  const needle = normalizeHomeSearchText(homeSearchQuery);
+  const items = !needle
+    ? baseItems
+    : baseItems.filter((item) => {
+      if ('profession' in item) {
+        const contact = item as ContactItem;
+        return (
+          normalizeHomeSearchText(contact.name).includes(needle)
+          || normalizeHomeSearchText(contact.profession).includes(needle)
+          || normalizeHomeSearchText(contact.phone || '').includes(needle)
+        );
+      }
+
+      const log = item as CallLogItem;
+      return normalizeHomeSearchText(log.name).includes(needle);
+    });
+
+  const searchEmpty = needle && items.length === 0
+    ? homeSearchEmptyCopy(homeSearchQuery)
+    : null;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white">
@@ -81,18 +112,25 @@ export default function ContactsPanel({
           className="p-3.5 px-5 flex items-center gap-3 cursor-pointer border-b border-neutral-100 hover:bg-neutral-50 transition-colors"
         >
           <div className="w-10 h-10 rounded-full border border-dashed border-brand-primary text-brand-primary flex items-center justify-center shrink-0">
-            <UserPlus className="w-4.5 h-4.5" />
+            <UserPlus className="h-[18px] w-[18px]" />
           </div>
           <span className="font-semibold text-xs text-neutral-900">Crear nuevo contacto</span>
         </div>
       )}
 
       {/* List items */}
-      <div className="flex-1 overflow-y-auto divide-y divide-neutral-100">
+      <div className="flex-1 divide-y divide-neutral-100 overflow-y-auto pb-28">
         {items.length === 0 ? (
           <div className="p-12 text-center text-neutral-400 space-y-2">
             <Users className="w-10 h-10 mx-auto text-neutral-300" />
-            <p className="text-xs font-normal">Todavía no hay registros en esta pestaña.</p>
+            {searchEmpty ? (
+              <>
+                <p className="text-sm font-semibold text-[#432064]">{searchEmpty.title}</p>
+                <p className="text-xs text-[#786593]">{searchEmpty.description}</p>
+              </>
+            ) : (
+              <p className="text-xs font-normal">Todavía no hay registros en esta pestaña.</p>
+            )}
           </div>
         ) : currentTabKey === 'calls' ? (
           (items as CallLogItem[]).map((log) => (
@@ -128,15 +166,17 @@ export default function ContactsPanel({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  onClick={() => onStartCall?.(log.name, false)}
                   className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
-                  aria-label="Ver detalle de llamada"
+                  aria-label="Llamar por voz"
                 >
                   <PhoneCall className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  onClick={() => onStartCall?.(log.name, true)}
                   className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
-                  aria-label="Historial de video"
+                  aria-label="Videollamada"
                 >
                   <Video className="w-3.5 h-3.5" />
                 </button>
@@ -187,29 +227,40 @@ export default function ContactsPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectContact(contact);
-                    }}
-                    className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
-                    aria-label={`Llamar a ${contact.name}`}
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectContact(contact);
-                    }}
-                    className="w-8 h-8 rounded-full bg-brand-primary/10 text-brand-primary flex items-center justify-center hover:bg-brand-primary/20"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {contact.linkedUserId ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onStartCall) {
+                          onStartCall(contact.name, false);
+                        } else {
+                          onSelectContact(contact);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
+                      aria-label={`Llamar a ${contact.name}`}
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onStartChat) {
+                          onStartChat(contact.name);
+                        } else {
+                          onSelectContact(contact);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-full bg-brand-primary/10 text-brand-primary flex items-center justify-center hover:bg-brand-primary/20"
+                      aria-label={`Chatear con ${contact.name}`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             );
           })

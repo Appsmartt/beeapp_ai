@@ -1,22 +1,23 @@
 'use client';
 
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import Link from 'next/link';
+import QrLoginPanel from './QrLoginPanel';
 import {
-  activateWebSession,
   adoptSupabaseSession,
-  createQrLoginChallenge,
-  getQrLoginChallengeStatus,
   loginUser,
   requestPhoneOtp,
   verifyPhoneOtpMobile,
 } from '@beeapp/api-client';
 import AuthPageShell from '@/components/auth/AuthPageShell';
+import CountrySelector, { type Country } from '@/components/auth/CountrySelector';
+import { loadRegistrationCountries } from '@/lib/client/publicAppSettings';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import {
   homePathForRole,
+  isAdminRole,
   normalizeRole,
   rememberWebDeviceSession,
 } from '@/lib/auth/session';
@@ -54,58 +55,59 @@ type LoginMode = 'email' | 'phone' | 'qr';
 
 export default function LoginForm() {
   const router = useRouter();
-  const { status, profile, refreshProfile } = useAuth();
+  const { status, profile, sessionConfirmed, refreshProfile, signOut } = useAuth();
   const [mode, setMode] = useState<LoginMode>('email');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
+  const [countries, setCountries] = useState<Country[]>([]);
+  const [country, setCountry] = useState<Country | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [qrToken, setQrToken] = useState<string | null>(null);
-  const [browserNonce, setBrowserNonce] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (status === 'ready' && profile) {
-      router.replace(homePathForRole(profile.role));
+    void loadRegistrationCountries().then((list) => {
+      setCountries(list);
+      const co = list.find((item) => item.code === 'CO') ?? list[0] ?? null;
+      setCountry((prev) => prev ?? co);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return undefined;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('adminSso') === '1') {
+      window.sessionStorage.setItem('buddy.adminSso', '1');
     }
-  }, [profile, router, status]);
+  }, []);
 
   useEffect(() => {
-    if (mode !== 'qr' || !qrToken || !browserNonce) return undefined;
-    let cancelled = false;
-    const interval = window.setInterval(() => {
-      void getQrLoginChallengeStatus(qrToken).then(async (statusResponse) => {
-        if (cancelled) return;
-        if (statusResponse.status === 'APPROVED' || statusResponse.status === 'CONSUMED') {
-          await activateWebSession({
-            challenge_token: qrToken,
-            browser_nonce: browserNonce,
-          });
-          const nextProfile = await refreshProfile();
-          router.replace(homePathForRole(nextProfile?.role ?? normalizeRole('USER')));
-        }
-      }).catch(() => undefined);
-    }, 2500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [browserNonce, mode, qrToken, refreshProfile, router]);
+    if (status !== 'ready' || !sessionConfirmed || !profile) return;
+    const adminSso = window.sessionStorage.getItem('buddy.adminSso') === '1';
+    if (adminSso && !isAdminRole(profile.role)) {
+      window.sessionStorage.removeItem('buddy.adminSso');
+      void signOut().finally(() => setError('Esta cuenta no es de administrador.'));
+      return;
+    }
+    if (adminSso) window.sessionStorage.removeItem('buddy.adminSso');
+    router.replace(homePathForRole(profile.role));
+  }, [profile, router, sessionConfirmed, signOut, status]);
 
-  useEffect(() => {
-    if (mode !== 'qr') return;
-    const nonce = crypto.randomUUID();
-    void createQrLoginChallenge({ browser_nonce: nonce })
-      .then((challenge) => {
-        setBrowserNonce(nonce);
-        setQrToken(challenge.challenge_token);
-      })
-      .catch(() => setError('No fue posible generar el QR.'));
-  }, [mode]);
+  const finishQrLogin = useCallback(async () => {
+    const nextProfile = await refreshProfile();
+    router.replace(homePathForRole(nextProfile?.role ?? normalizeRole('USER')));
+  }, [refreshProfile, router]);
 
   const handlePasswordKey = (event: KeyboardEvent<HTMLInputElement>) => {
     setCapsLockOn(event.getModifierState?.('CapsLock') ?? false);
@@ -114,6 +116,7 @@ export default function LoginForm() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError('');
+    window.sessionStorage.removeItem('buddy.adminSso');
 
     if (!email.trim() || !password) {
       setError('Ingresa tu correo y tu contraseña.');
@@ -145,17 +148,32 @@ export default function LoginForm() {
     }
   };
 
-  const handlePhoneOtpRequest = async (event: FormEvent) => {
-    event.preventDefault();
+  const buildNormalizedPhone = () => {
+    const rawTrimmed = phone.trim();
+    const digitsOnly = rawTrimmed.replace(/\D/g, '');
+    const selectedDial = (country?.dialCode ?? '+57').replace(/\D/g, '');
+    if (digitsOnly.length < 7) {
+      return null;
+    }
+    return rawTrimmed.startsWith('+')
+      ? `+${digitsOnly}`
+      : `+${selectedDial}${digitsOnly}`;
+  };
+
+  const handlePhoneOtpRequest = async (event?: FormEvent) => {
+    event?.preventDefault();
     setError('');
-    if (!phone.trim()) {
-      setError('Ingresa tu número de celular.');
+    window.sessionStorage.removeItem('buddy.adminSso');
+    const normalizedPhone = buildNormalizedPhone();
+    if (!normalizedPhone) {
+      setError('Ingresa un número de celular válido.');
       return;
     }
     setIsSubmitting(true);
     try {
-      await requestPhoneOtp({ phone: phone.trim() });
+      await requestPhoneOtp({ phone: normalizedPhone });
       setOtpSent(true);
+      setOtpCooldown(60);
     } catch (requestError) {
       setError(loginErrorMessage(requestError));
     } finally {
@@ -166,9 +184,19 @@ export default function LoginForm() {
   const handlePhoneVerify = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
+    const normalizedPhone = buildNormalizedPhone();
+    const digitsCode = otpCode.replace(/\D/g, '');
+    if (!normalizedPhone) {
+      setError('Ingresa un número de celular válido.');
+      return;
+    }
+    if (digitsCode.length !== 6) {
+      setError('Ingresa el código de 6 dígitos.');
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const response = await verifyPhoneOtpMobile({ phone: phone.trim(), code: otpCode.trim() });
+      const response = await verifyPhoneOtpMobile({ phone: normalizedPhone, code: digitsCode });
       await adoptSupabaseSession({
         access_token: response.session.access_token,
         refresh_token: response.session.refresh_token,
@@ -182,6 +210,30 @@ export default function LoginForm() {
     }
   };
 
+  const redirectingToApp = status === 'ready' && Boolean(profile);
+  const checkingSession = status === 'loading' || redirectingToApp;
+
+  if (checkingSession && !error) {
+    return (
+      <AuthPageShell
+        mode="login"
+        title={redirectingToApp ? 'Sesión activa' : 'Verificando sesión'}
+        subtitle={
+          redirectingToApp
+            ? 'Ya tienes una sesión abierta en este navegador.'
+            : 'Comprobando si ya iniciaste sesión…'
+        }
+      >
+        <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-primary border-t-transparent" />
+          <p className="text-sm font-medium text-[#2A194B]">
+            {redirectingToApp ? 'Redirigiendo a tu espacio…' : 'Verificando tu sesión…'}
+          </p>
+        </div>
+      </AuthPageShell>
+    );
+  }
+
   return (
     <AuthPageShell
       mode="login"
@@ -194,7 +246,7 @@ export default function LoginForm() {
             key={item}
             type="button"
             onClick={() => { setMode(item); setError(''); }}
-            className={`flex-1 py-1.5 rounded-lg font-semibold ${mode === item ? 'bg-white text-brand-primary shadow-xs' : 'text-neutral-500'}`}
+            className={`flex-1 py-1.5 rounded-lg font-semibold ${mode === item ? 'bg-white text-brand-primary shadow-sm' : 'text-neutral-500'}`}
           >
             {item === 'email' ? 'Correo' : item === 'phone' ? 'OTP' : 'QR'}
           </button>
@@ -280,22 +332,57 @@ export default function LoginForm() {
 
       {mode === 'phone' ? (
         <form onSubmit={(e) => void (otpSent ? handlePhoneVerify(e) : handlePhoneOtpRequest(e))} className="space-y-3">
-          <input
-            type="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="+57 300 123 4567"
-            className="w-full h-10 rounded-lg border border-neutral-300 px-3 text-sm"
-            disabled={otpSent}
-          />
-          {otpSent ? (
-            <input
-              type="text"
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="Código de 6 dígitos"
-              className="w-full h-10 rounded-lg border border-neutral-300 px-3 text-sm tracking-widest text-center"
+          <div className="flex h-10 items-center rounded-lg border border-neutral-300 bg-white focus-within:border-brand-primary">
+            <CountrySelector
+              countries={countries}
+              selectedCountry={country}
+              onSelectCountry={setCountry}
+              variant="inline"
+              disabled={otpSent || isSubmitting}
             />
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="300 123 4567"
+              className="h-full min-w-0 flex-1 rounded-r-lg border-l border-neutral-200 px-3 text-sm outline-none disabled:bg-neutral-50"
+              disabled={otpSent}
+            />
+          </div>
+          {otpSent ? (
+            <>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="Código de 6 dígitos"
+                className="w-full h-10 rounded-lg border border-neutral-300 px-3 text-sm tracking-widest text-center"
+              />
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  disabled={isSubmitting || otpCooldown > 0}
+                  onClick={() => void handlePhoneOtpRequest()}
+                  className="font-semibold text-brand-primary disabled:text-neutral-400"
+                >
+                  {otpCooldown > 0 ? `Reenviar código (${otpCooldown}s)` : 'Reenviar código'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setOtpSent(false);
+                    setOtpCode('');
+                    setError('');
+                  }}
+                  className="font-semibold text-neutral-600 hover:text-brand-primary"
+                >
+                  Cambiar número
+                </button>
+              </div>
+            </>
           ) : null}
           {error ? <p className="text-xs text-semantic-error">{error}</p> : null}
           <button type="submit" disabled={isSubmitting} className="w-full h-10 rounded-full bg-brand-primary text-white text-sm font-semibold disabled:opacity-60">
@@ -304,15 +391,19 @@ export default function LoginForm() {
         </form>
       ) : null}
 
-      {mode === 'qr' ? (
-        <div className="space-y-3 text-center">
-          <p className="text-xs text-neutral-600">Escanea con la app móvil de Buddy para iniciar sesión en web.</p>
-          {qrToken ? (
-            <p className="text-[10px] break-all text-neutral-500 bg-neutral-50 p-2 rounded-lg">{qrToken}</p>
-          ) : null}
-          {error ? <p className="text-xs text-semantic-error">{error}</p> : null}
-        </div>
-      ) : null}
+      {mode === 'qr' && <QrLoginPanel onSignedIn={finishQrLogin} />}
+
+      <p className="mt-3 text-center text-[11px] text-neutral-500">
+        Al continuar aceptas nuestros{' '}
+        <Link href="/terms" className="font-semibold text-brand-primary hover:underline">
+          Términos y Condiciones
+        </Link>{' '}
+        y la{' '}
+        <Link href="/privacy" className="font-semibold text-brand-primary hover:underline">
+          Política de Privacidad
+        </Link>
+        .
+      </p>
     </AuthPageShell>
   );
 }

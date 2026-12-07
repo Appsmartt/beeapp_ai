@@ -27,6 +27,33 @@ export type CalendarReminderOption = { value: string; label: string };
 
 export type LandingHero = { badge: string; title: string; subtitle: string };
 
+export type PlanCategory = 'personal' | 'commercial' | 'enterprise';
+
+export type PlanBillingMode = 'free' | 'standard' | 'custom_quote';
+
+export type DowngradeResourceKey =
+  | 'contacts'
+  | 'catalogOffers'
+  | 'mailAccounts'
+  | 'calendars'
+  | 'groups';
+
+export type OverLimitResourceSummary = {
+  resource: DowngradeResourceKey;
+  label: string;
+  used: number;
+  limit: number;
+  excess: number;
+  pausedCount: number;
+};
+
+export type PausedResourceSummary = {
+  resource: DowngradeResourceKey;
+  label: string;
+  pausedCount: number;
+  restorableCount: number;
+};
+
 export type PublicPlan = {
   id: string;
   name: string;
@@ -41,11 +68,43 @@ export type PublicPlan = {
   color: string | null;
   sort_order: number;
   is_active: boolean;
+  purchasable?: boolean;
+  category?: PlanCategory;
+  is_default_free?: boolean;
+  billing_mode?: PlanBillingMode;
+  entitlements?: Record<string, unknown>;
+};
+
+export type PlanUsage = {
+  contacts?: number;
+  groups?: number;
+  mailAccounts?: number;
+  calendars?: number;
+  filesBytes?: number;
+  mailBytes?: number;
+  catalogOffers?: number;
+  callMinutes?: number;
+  aiCredits?: number;
+};
+
+export type ActiveCategorySubscription = {
+  subscription: Record<string, unknown> | null;
+  plan: PublicPlan | null;
 };
 
 export type MySubscriptionPayload = {
   subscription: Record<string, unknown> | null;
   plan: PublicPlan | null;
+  entitlements?: Record<string, unknown>;
+  usage?: PlanUsage;
+  subscriptions?: ActiveCategorySubscription[];
+  subscriptionsByCategory?: {
+    personal: ActiveCategorySubscription | null;
+    commercial: ActiveCategorySubscription | null;
+    enterprise: ActiveCategorySubscription | null;
+  };
+  overLimitResources?: OverLimitResourceSummary[];
+  pausedResources?: PausedResourceSummary[];
 };
 
 function parseJson<T>(raw: string | undefined, fallback: T): T {

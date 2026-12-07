@@ -3,11 +3,10 @@ import {
   useEffect,
   useRef,
   useState,
-} from 'react';
+  } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   AppState,
   Image,
@@ -20,6 +19,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { appAlert } from '../../../src/components/feedback/appAlert';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
@@ -39,22 +39,28 @@ import {
 } from '../../../src/services/locationPermissionAppLockGuard';
 import { colors } from '@beeapp/design-system';
 import {
-  getActiveConversationCall,
   getChatContactProfile,
   getChatMessageAttachmentAccess,
   getChatMessage,
+  getConversationAiAutoReply,
   createChatMessageReaction,
   deleteChatMessageReaction,
   getChatPinProtection,
   updateChatConversationNotifications,
+  updateConversationAiAutoReply,
   verifyAccountSecurityPin,
   markChatConversationRead,
   getStorageFileAccess,
   startCall,
 } from '@beeapp/api-client';
+import type { ConversationAiAutoReplyState } from '@beeapp/shared-types';
 
 import ScreenSafeArea from '../../../src/components/layout/ScreenSafeArea';
 import { getLatestIncomingChatMessage } from '../../../src/services/chatMessageReceipts';
+import {
+  checkCallPermissions,
+  showCallPermissionSettings,
+} from '../../../src/services/callPermissions';
 import {
   readCachedProtectedChatIds,
   writeCachedProtectedChatIds,
@@ -583,8 +589,69 @@ function ConversationContent({
     messages,
   ]);
 
-  const [aiAutoReply, setAiAutoReply] =
+  const [aiAutoReplyState, setAiAutoReplyState] =
+    useState<ConversationAiAutoReplyState | null>(null);
+  const [aiAutoReplyBusy, setAiAutoReplyBusy] =
     useState(false);
+
+  const refreshAiAutoReply = useCallback(async () => {
+    if (!chatId || conversation?.conversation_type === 'group') {
+      setAiAutoReplyState(null);
+      return;
+    }
+    try {
+      const auth = await getValidSessionCredentials();
+      if (!auth || auth.scheme !== 'Bearer') return;
+      const state = await getConversationAiAutoReply(auth, chatId);
+      setAiAutoReplyState(state);
+    } catch {
+      setAiAutoReplyState(null);
+    }
+  }, [chatId, conversation?.conversation_type]);
+
+  useEffect(() => {
+    void refreshAiAutoReply();
+  }, [refreshAiAutoReply]);
+
+  const handleToggleAiAutoReply = useCallback(async (enabled: boolean) => {
+    if (!chatId || aiAutoReplyBusy) return;
+    setAiAutoReplyBusy(true);
+    try {
+      const auth = await getValidSessionCredentials();
+      if (!auth || auth.scheme !== 'Bearer') return;
+      const next = await updateConversationAiAutoReply(auth, chatId, { enabled });
+      setAiAutoReplyState(next);
+    } catch (toggleError) {
+      appAlert(
+        'Asistente IA',
+        toggleError instanceof Error
+          ? toggleError.message
+          : 'No fue posible actualizar la IA automática.',
+      );
+    } finally {
+      setAiAutoReplyBusy(false);
+    }
+  }, [aiAutoReplyBusy, chatId]);
+
+  const handleResumeAiAutoReply = useCallback(async () => {
+    if (!chatId || aiAutoReplyBusy) return;
+    setAiAutoReplyBusy(true);
+    try {
+      const auth = await getValidSessionCredentials();
+      if (!auth || auth.scheme !== 'Bearer') return;
+      const next = await updateConversationAiAutoReply(auth, chatId, { resume: true });
+      setAiAutoReplyState(next);
+    } catch (resumeError) {
+      appAlert(
+        'Asistente IA',
+        resumeError instanceof Error
+          ? resumeError.message
+          : 'No fue posible reanudar la IA.',
+      );
+    } finally {
+      setAiAutoReplyBusy(false);
+    }
+  }, [aiAutoReplyBusy, chatId]);
 
   const [menuOpen, setMenuOpen] =
     useState(false);
@@ -1194,6 +1261,16 @@ function ConversationContent({
         || null
       );
 
+  const groupPermissions = conversation?.permissions ?? null;
+
+  const groupSendPermissionResolved = (
+    !isGroup
+    || (
+      groupPermissions !== null
+      && typeof groupPermissions.can_send_messages === 'boolean'
+    )
+  );
+
   const canPostInGroup = (
     !isGroup
     || Boolean(conversation?.permissions?.can_send_messages)
@@ -1201,16 +1278,23 @@ function ConversationContent({
 
   const isResolvingGroupPermission = (
     isGroup
-    && conversation !== null
-    && conversation.permissions === null
+    && !groupSendPermissionResolved
+    && (
+      conversation === null
+        ? (
+            !error
+            && (
+              loading
+              || initialLoadingPhase !== 'ready'
+            )
+          )
+        : true
+    )
   );
 
-  /*
-   * El contrato actual del backend no expone metadata de conversación.
-   * Por eso el banner de respuesta automática queda oculto hasta que
-   * exista una señal explícita para los chats de vendedor.
-   */
-  const isSellerChat = false;
+  const canShowAiAutoReplyBanner = Boolean(
+    aiAutoReplyState?.supported && aiAutoReplyState?.entitled,
+  );
 
   const pinnedMessage = messages.find(
     (message) => message.isPinned,
@@ -1483,7 +1567,7 @@ function ConversationContent({
       setReplyTarget(null);
       scrollToBottom();
     } catch (attachmentError) {
-      Alert.alert(
+      appAlert(
         'No fue posible enviar el adjunto',
         attachmentError instanceof Error
           ? attachmentError.message
@@ -1539,9 +1623,10 @@ function ConversationContent({
       ));
       setReplyTarget(null);
       scrollToBottom();
+      void refreshAiAutoReply();
     } catch (sendError) {
       setPendingTextMessage(null);
-      Alert.alert(
+      appAlert(
         'No fue posible enviar el mensaje',
         sendError instanceof Error
           ? sendError.message
@@ -1792,7 +1877,7 @@ function ConversationContent({
 
       throw new Error('Tipo de adjunto no disponible.');
     } catch (attachmentError) {
-      Alert.alert(
+      appAlert(
         type === 'location' ? 'No fue posible compartir la ubicación' : 'No fue posible adjuntar el archivo',
         attachmentError instanceof Error
           ? attachmentError.message
@@ -1823,7 +1908,7 @@ function ConversationContent({
         await createChatMessageReaction(auth, target.id, activeIdentityId, emoji);
       }
     } catch (error) {
-      Alert.alert('No se pudo reaccionar',
+      appAlert('No se pudo reaccionar',
         error instanceof Error ? error.message : 'Inténtalo de nuevo.');
     } finally {
       try {
@@ -1885,7 +1970,7 @@ function ConversationContent({
           showToast('Mensaje copiado');
         })
         .catch(() => {
-          Alert.alert(
+          appAlert(
             'No fue posible copiar el mensaje',
             'Inténtalo nuevamente.',
           );
@@ -1906,7 +1991,7 @@ function ConversationContent({
           );
         })
         .catch((pinError) => {
-          Alert.alert(
+          appAlert(
             'No fue posible actualizar el mensaje',
             pinError instanceof Error
               ? pinError.message
@@ -1918,11 +2003,11 @@ function ConversationContent({
 
     }
     if (action === 'destroy') {
-      Alert.alert(
+      appAlert(
         'Destruir mensaje',
         (
-          'Tu backend actual no expone una acción separada '
-          + 'para destruir mensajes para todos.'
+          'Esta opción aún no está disponible '
+          + 'para eliminar mensajes para todos.'
         ),
       );
     }
@@ -1938,7 +2023,7 @@ function ConversationContent({
       true,
     )
       .catch((pinError) => {
-        Alert.alert(
+        appAlert(
           'No fue posible desfijar el mensaje',
           pinError instanceof Error
             ? pinError.message
@@ -1955,7 +2040,7 @@ function ConversationContent({
     }
 
     if (isGroup) {
-      Alert.alert(
+      appAlert(
         'Llamadas grupales',
         'La prueba RTC actual está habilitada solo para chats individuales.',
       );
@@ -1963,7 +2048,7 @@ function ConversationContent({
     }
 
     if (!activeIdentityId) {
-      Alert.alert(
+      appAlert(
         'Preparando llamada',
         'Tu identidad de Chat aún se está cargando. Inténtalo nuevamente.',
       );
@@ -1982,23 +2067,11 @@ function ConversationContent({
         );
       }
 
-      const activeCall = await getActiveConversationCall(
-        auth,
-        chatId,
-        activeIdentityId,
-      );
-
-      if (
-        activeCall?.call
-        && (
-          activeCall.call.status === 'ringing'
-          || activeCall.call.status === 'active'
-        )
-      ) {
-        throw new Error(
-          'Ya existe una llamada en curso en esta conversación. '
-          + 'Espera a que termine o contesta la llamada entrante.',
-        );
+      try {
+        await checkCallPermissions(video, true);
+      } catch (error) {
+        showCallPermissionSettings(error instanceof Error ? error.message : 'Revisa los permisos de llamadas.');
+        return;
       }
 
       const response = await startCall(
@@ -2019,6 +2092,8 @@ function ConversationContent({
           conversationId: chatId,
           actorIdentityId: activeIdentityId,
           callType: response.call.call_type,
+          name: chatName || response.display_name || '',
+          avatarUrl: headerAvatarUrl || '',
           ...(isCommercialContext
             ? {
                 context: 'commercial',
@@ -2029,7 +2104,7 @@ function ConversationContent({
         },
       });
     } catch (callError) {
-      Alert.alert(
+      appAlert(
         'No fue posible iniciar la llamada',
         callError instanceof Error
           ? callError.message
@@ -2079,7 +2154,7 @@ function ConversationContent({
   const handleToggleMute = async () => {
     if (muteInFlightRef.current) return;
     if (!activeIdentityId || !conversation) {
-      Alert.alert(
+      appAlert(
         'No fue posible actualizar el chat',
         'Espera a que termine de cargar e inténtalo nuevamente.',
       );
@@ -2111,7 +2186,7 @@ function ConversationContent({
         own_participant: response.conversation.own_participant,
       });
     } catch (failure) {
-      Alert.alert(
+      appAlert(
         'No fue posible actualizar las notificaciones',
         failure instanceof Error ? failure.message : 'Inténtalo nuevamente.',
       );
@@ -2298,7 +2373,7 @@ function ConversationContent({
           onOpenProfile={() => {
             if (!isGroup) {
               if (!contactIdentityId) {
-                Alert.alert(
+                appAlert(
                   'Cargando contacto',
                   'Espera un momento e inténtalo otra vez.',
                 );
@@ -2374,10 +2449,18 @@ function ConversationContent({
           }}
         />
 
-        {isSellerChat ? (
+        {canShowAiAutoReplyBanner && aiAutoReplyState ? (
           <AiAutoReplyBanner
-            enabled={aiAutoReply}
-            onChange={setAiAutoReply}
+            enabled={aiAutoReplyState.effective_enabled}
+            scope={aiAutoReplyState.scope}
+            pausedUntil={aiAutoReplyState.paused_until}
+            busy={aiAutoReplyBusy}
+            onChange={(enabled) => {
+              void handleToggleAiAutoReply(enabled);
+            }}
+            onResume={() => {
+              void handleResumeAiAutoReply();
+            }}
           />
         ) : null}
 
@@ -2544,7 +2627,7 @@ function ConversationContent({
                       const coordinates = message.location;
                       if (!coordinates) return;
                       void openChatLocation(coordinates).catch(() => {
-                        Alert.alert(
+                        appAlert(
                           'No fue posible abrir mapas',
                           'Comprueba que tengas una aplicación de mapas o un navegador disponible.',
                         );
@@ -2683,7 +2766,7 @@ function ConversationContent({
                           );
                           if (savedDownloadUri) {
                             const uriToOpen = savedDownloadUri;
-                            Alert.alert(
+                            appAlert(
                               'Archivo descargado',
                               'Se guardó en Descargas. ¿Quieres abrir el archivo?',
                               [
@@ -2698,11 +2781,11 @@ function ConversationContent({
                                       ) => Promise<boolean>;
                                     } | undefined;
                                     if (!opener?.openDownloadedFile) {
-                                      Alert.alert('No se pudo abrir', 'Instala la APK nueva.');
+                                      appAlert('No se pudo abrir', 'Instala la APK nueva.');
                                       return;
                                     }
                                     void opener.openDownloadedFile(uriToOpen, mimeType).catch(
-                                      () => Alert.alert(
+                                      () => appAlert(
                                         'No se pudo abrir',
                                         'El archivo sigue en Descargas. Instala una aplicación compatible para abrirlo.',
                                       ),
@@ -2714,7 +2797,7 @@ function ConversationContent({
                           }
                         } catch (downloadError) {
                           if (!isVideo) setDownloadNotice(null);
-                          Alert.alert(
+                          appAlert(
                             'No fue posible descargar el archivo',
                             downloadError instanceof Error
                               ? downloadError.message
@@ -2868,24 +2951,7 @@ function ConversationContent({
           toastText={toastText}
         />
 
-        {isResolvingGroupPermission ? (
-          <View style={styles.readOnlyComposer}>
-            <ActivityIndicator
-              size="small"
-              color={colors.brand.primary}
-            />
-
-            <View style={styles.readOnlyComposerTextWrap}>
-              <Text style={styles.readOnlyComposerTitle}>
-                Verificando permisos del grupo...
-              </Text>
-
-              <Text style={styles.readOnlyComposerDescription}>
-                Espera un momento mientras confirmamos si puedes enviar mensajes.
-              </Text>
-            </View>
-          </View>
-        ) : canPostInGroup ? (
+        {isResolvingGroupPermission || canPostInGroup ? (
           <WriteBar
             onSendMessage={(text) => {
               void handleSendMessage(text);
@@ -2893,7 +2959,10 @@ function ConversationContent({
             onSendVoiceNote={handleSendVoiceNote}
             onSendAttachment={handleSendAttachment}
             uploadingAttachment={uploadingAttachment}
-            shouldFocus={focusComposer || replyTarget !== null}
+            shouldFocus={
+              !isResolvingGroupPermission
+              && (focusComposer || replyTarget !== null)
+            }
             value={
               editingMessage
                 ? editingText
@@ -2904,7 +2973,10 @@ function ConversationContent({
                 ? setEditingText
                 : undefined
             }
-            disabled={sending}
+            disabled={
+              isResolvingGroupPermission
+              || sending
+            }
           />
         ) : (
           <View style={styles.readOnlyComposer}>
@@ -2952,7 +3024,7 @@ function ConversationContent({
                   kind: capturedMedia.duration === null ? 'image' : 'video',
                 });
               } catch (captureError) {
-                Alert.alert(
+                appAlert(
                   'No fue posible enviar la captura',
                   captureError instanceof Error
                     ? captureError.message
@@ -3002,10 +3074,7 @@ function ConversationContent({
           }}
           onSelectChat={(targetChatName) => {
             showToast(
-              (
-                `Reenvío a ${targetChatName} pendiente: `
-                + 'el backend aún requiere endpoint de reenviar.'
-              ),
+              `Reenvío a ${targetChatName} no disponible en este momento.`,
             );
           }}
         />

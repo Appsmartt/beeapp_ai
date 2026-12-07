@@ -1,12 +1,10 @@
 import {
   useCallback,
+  useEffect,
   useState,
-} from 'react';
+  } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Image,
-  Linking,
   ScrollView,
   Share,
   StyleSheet,
@@ -15,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { appAlert } from '../../../src/components/feedback/appAlert';
 import {
   useFocusEffect,
   useRouter,
@@ -32,6 +31,10 @@ import {
 } from 'lucide-react-native';
 import { colors } from '@beeapp/design-system';
 import { getCurrentProfile } from '@beeapp/api-client';
+import {
+  isProfileVisibleInNetwork,
+  saveNetworkVisibility,
+} from '../../../src/services/networkVisibility';
 import type {
   AuthCredentials,
   CurrentUserProfile,
@@ -39,13 +42,26 @@ import type {
 
 import ScreenSafeArea from '../../../src/components/layout/ScreenSafeArea';
 import FloatingTabBar from '../../../src/components/FloatingTabBar';
+import SignOutConfirmModal from '../../../src/components/security/SignOutConfirmModal';
+import CachedImage from '../../../src/components/CachedImage';
 import {
   getValidSessionCredentials,
   signOutCurrentDevice,
 } from '../../../src/services/authSession';
+import { openConfiguredSupportEmail } from '../../../src/services/openSupportEmail';
 import {
   getProfileAvatarUrl,
 } from '../../../src/services/profileAvatarService';
+import {
+  hasCachedImage,
+  hydrateImageDiskCache,
+  imageCacheUri,
+  remoteImageCacheKey,
+} from '../../../src/services/imageDiskCache';
+import {
+  readSideMenuProfileSnapshot,
+  writeSideMenuProfileSnapshot,
+} from '../../../src/services/sideMenuProfileCache';
 
 function getInitials(
   firstName: string,
@@ -62,6 +78,8 @@ export default function ProfileMainScreen() {
 
   const [isVisibleInNetwork, setIsVisibleInNetwork] =
     useState(true);
+  const [isSavingVisibility, setIsSavingVisibility] =
+    useState(false);
 
   const [profile, setProfile] =
     useState<CurrentUserProfile | null>(null);
@@ -69,10 +87,14 @@ export default function ProfileMainScreen() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(
     null,
   );
+  const [avatarFileId, setAvatarFileId] = useState<string | null>(
+    null,
+  );
 
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
+  const [signOutModalOpen, setSignOutModalOpen] = useState(false);
 
   const getCredentials = async (): Promise<AuthCredentials> => {
     const credentials = await getValidSessionCredentials();
@@ -89,18 +111,24 @@ export default function ProfileMainScreen() {
 
   const loadProfile = useCallback(async () => {
     try {
-      setIsLoading(true);
-
       const credentials = await getCredentials();
 
       const response = await getCurrentProfile(credentials);
-      let nextAvatarUrl = response.profile.avatar_url || null;
+      const nextAvatarFileId = response.profile.avatar_file_id || null;
+      await hydrateImageDiskCache();
+      const stableKey = remoteImageCacheKey({
+        fileId: nextAvatarFileId,
+        url: response.profile.avatar_url,
+      });
+      let nextAvatarUrl = stableKey && hasCachedImage(stableKey)
+        ? imageCacheUri(stableKey)
+        : (response.profile.avatar_url || null);
 
-      if (!nextAvatarUrl && response.profile.avatar_file_id) {
+      if (!nextAvatarUrl && nextAvatarFileId) {
         try {
           const access = await getProfileAvatarUrl(
             credentials,
-            response.profile.avatar_file_id,
+            nextAvatarFileId,
           );
 
           nextAvatarUrl = access.url;
@@ -110,10 +138,24 @@ export default function ProfileMainScreen() {
       }
 
       setProfile(response.profile);
+      setIsVisibleInNetwork(
+        isProfileVisibleInNetwork(response.profile),
+      );
+      setAvatarFileId(nextAvatarFileId);
       setAvatarFailed(false);
       setAvatarUrl(nextAvatarUrl);
+      void writeSideMenuProfileSnapshot({
+        name: `${response.profile.first_name || ''} ${response.profile.last_name || ''}`.trim()
+          || 'Usuario Buddy',
+        email: response.profile.email ?? '',
+        initials: getInitials(
+          response.profile.first_name || '',
+          response.profile.last_name || '',
+        ),
+        avatarFileId: nextAvatarFileId,
+      });
     } catch (error) {
-      Alert.alert(
+      appAlert(
         'No fue posible cargar tu perfil',
         error instanceof Error
           ? error.message
@@ -122,6 +164,35 @@ export default function ProfileMainScreen() {
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const snapshot = await readSideMenuProfileSnapshot();
+      if (!snapshot || cancelled) {
+        return;
+      }
+
+      await hydrateImageDiskCache();
+      if (cancelled) {
+        return;
+      }
+
+      const stableKey = remoteImageCacheKey({
+        fileId: snapshot.avatarFileId,
+      });
+      if (stableKey && hasCachedImage(stableKey)) {
+        setAvatarFileId(snapshot.avatarFileId);
+        setAvatarUrl(imageCacheUri(stableKey));
+        setIsLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useFocusEffect(
@@ -145,61 +216,24 @@ export default function ProfileMainScreen() {
   };
 
   const handleContactSupport = () => {
-    const supportPhone = '573001234567';
-    const message =
-      'Hola soporte de Buddy, necesito ayuda con mi cuenta.';
-
-    const url = (
-      `https://wa.me/${supportPhone}?text=`
-      + encodeURIComponent(message)
-    );
-
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (supported) {
-          return Linking.openURL(url);
-        }
-
-        Alert.alert(
-          'Error',
-          'No se pudo abrir WhatsApp en este dispositivo.',
-        );
-
-        return undefined;
-      })
-      .catch((error) => {
-        console.error(
-          'No fue posible abrir WhatsApp:',
-          error,
-        );
-      });
+    void openConfiguredSupportEmail();
   };
 
   const handleSignOut = () => {
-    Alert.alert(
-      'Cerrar sesión',
-      '¿Estás seguro de que deseas cerrar sesión en Buddy?',
-      [
-        {
-          text: 'Cancelar',
-          style: 'cancel',
-        },
-        {
-          text: 'Cerrar sesión',
-          style: 'destructive',
-          onPress: () => {
-            void signOutCurrentDevice()
-              .then(() => router.replace('/(auth)/login'))
-              .catch(() => {
-                Alert.alert(
-                  'No se pudo cerrar sesión',
-                  'Comprueba la conexión e inténtalo de nuevo.',
-                );
-              });
-          },
-        },
-      ],
-    );
+    setSignOutModalOpen(true);
+  };
+
+  const confirmSignOut = async () => {
+    try {
+      await signOutCurrentDevice();
+      setSignOutModalOpen(false);
+      router.replace('/(auth)/login');
+    } catch {
+      appAlert(
+        'No se pudo cerrar sesión',
+        'Comprueba la conexión e inténtalo de nuevo.',
+      );
+    }
   };
 
   const navigateTo = (path: string) => {
@@ -244,9 +278,10 @@ export default function ProfileMainScreen() {
             <View style={styles.profileCard}>
               <View style={styles.avatarWrap}>
                 {avatarUrl && !avatarFailed ? (
-                  <Image
+                  <CachedImage
                     accessibilityLabel={`Foto de perfil de ${fullName || 'tu cuenta'}`}
-                    source={{ uri: avatarUrl }}
+                    cacheKey={avatarFileId}
+                    uri={avatarUrl}
                     style={styles.avatarImage}
                     onError={() => setAvatarFailed(true)}
                   />
@@ -398,7 +433,32 @@ export default function ProfileMainScreen() {
 
                 <Switch
                   value={isVisibleInNetwork}
-                  onValueChange={setIsVisibleInNetwork}
+                  disabled={isSavingVisibility}
+                  onValueChange={(visible) => {
+                    const previous = isVisibleInNetwork;
+                    setIsVisibleInNetwork(visible);
+                    setIsSavingVisibility(true);
+
+                    void (async () => {
+                      try {
+                        const credentials = await getCredentials();
+                        await saveNetworkVisibility(
+                          credentials,
+                          visible,
+                        );
+                      } catch (error) {
+                        setIsVisibleInNetwork(previous);
+                        appAlert(
+                          'No fue posible guardar la visibilidad',
+                          error instanceof Error
+                            ? error.message
+                            : 'Inténtalo nuevamente.',
+                        );
+                      } finally {
+                        setIsSavingVisibility(false);
+                      }
+                    })();
+                  }}
                   trackColor={{
                     false: colors.neutral.gray300,
                     true: `${colors.brand.primary}80`,
@@ -568,6 +628,14 @@ export default function ProfileMainScreen() {
 
         <FloatingTabBar activeTab="profile" />
       </View>
+
+      <SignOutConfirmModal
+        onClose={() => {
+          setSignOutModalOpen(false);
+        }}
+        onConfirm={confirmSignOut}
+        visible={signOutModalOpen}
+      />
     </ScreenSafeArea>
   );
 }

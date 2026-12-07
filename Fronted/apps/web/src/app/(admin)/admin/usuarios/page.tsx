@@ -67,10 +67,11 @@ export default function UsuariosPage() {
       label: 'Plan',
       value: plan,
       options: [
-        { value: 'free', label: 'Free' },
-        { value: 'plus', label: 'Plus' },
-        { value: 'pro', label: 'Pro' },
-        { value: 'enterprise', label: 'Enterprise' },
+        { value: 'free', label: 'Buddy Free' },
+        { value: 'plus', label: 'Buddy Plus' },
+        { value: 'services_free', label: 'Services Free' },
+        { value: 'pro', label: 'Services Pro' },
+        { value: 'enterprise', label: 'Business / Enterprise' },
       ],
     },
     {
@@ -271,6 +272,7 @@ export default function UsuariosPage() {
       key: 'acciones',
       header: '',
       align: 'right',
+      hideOnMobile: true,
       render: (row) => (
         <button
           className="table-row-action-btn"

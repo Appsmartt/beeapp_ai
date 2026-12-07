@@ -6,6 +6,7 @@ export interface ContactItem {
   activity: string;
   interests: string[];
   initials: string;
+  avatarUrl?: string | null;
   color: string;
   phone?: string;
   email?: string;

@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { listAdminTransactions } from '@beeapp/api-client';
+import { listAdminTransactions, markAdminRefund } from '@beeapp/api-client';
 import FilterBar, { type FilterConfig } from '@/components/admin/FilterBar';
 import DataTable, { type DataTableColumn } from '@/components/admin/DataTable';
 import Pagination from '@/components/admin/Pagination';
 import SlidePanel from '@/components/admin/SlidePanel';
 import StatusBadge from '@/components/admin/StatusBadge';
 import PlanBadge from '@/components/admin/PlanBadge';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import type { Transaction } from '@/lib/admin/types';
 import { toTransaction } from '@/lib/admin/mapRecords';
 import { formatCurrencyCOP, formatDate } from '@/lib/admin/format';
@@ -32,13 +33,20 @@ export default function TransactionsSection() {
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [rows, setRows] = useState<Transaction[]>([]);
   const [error, setError] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refunding, setRefunding] = useState(false);
 
-  useEffect(() => {
+  const loadRows = () => {
+    setError('');
     listAdminTransactions({ page: 1, pageSize: 100 })
       .then((result) => setRows(result.items.map(toTransaction)))
-      .catch((loadError: unknown) => {
-        setError(loadError instanceof Error ? loadError.message : 'No fue posible cargar las transacciones.');
+      .catch(() => {
+        setError('No se pudo cargar el historial de transacciones en este momento. Intenta recargar la página.');
       });
+  };
+
+  useEffect(() => {
+    loadRows();
   }, []);
 
   const filters: FilterConfig[] = [
@@ -149,6 +157,42 @@ export default function TransactionsSection() {
               <span className="detail-row-label">ID de transacción</span>
               <span className="detail-row-value">{selected.id}</span>
             </div>
+            {selected.estado !== 'reembolsado' ? (
+              <div className="form-field">
+                <label className="form-field-label">Motivo del reembolso</label>
+                <textarea
+                  className="form-field-textarea"
+                  rows={2}
+                  value={refundReason}
+                  onChange={(event) => setRefundReason(event.target.value)}
+                />
+                <p className="form-hint">
+                  Esto marca el pago como reembolsado en Buddy. Las transferencias Bre-B en Factus Pay no tienen reverso automático; la devolución se gestiona por fuera.
+                </p>
+                <button
+                  className="confirm-dialog-btn-confirm"
+                  type="button"
+                  disabled={refunding}
+                  onClick={() => {
+                    setRefunding(true);
+                    setError('');
+                    void markAdminRefund(selected.id, refundReason)
+                      .then(() => {
+                        setSelected(null);
+                        setRefundReason('');
+                        loadRows();
+                        void showAdminSuccess('El reembolso se registró correctamente.', 'Reembolso aplicado');
+                      })
+                      .catch((refundError: unknown) => {
+                        setError(refundError instanceof Error ? refundError.message : 'No se pudo marcar el reembolso.');
+                      })
+                      .finally(() => setRefunding(false));
+                  }}
+                >
+                  {refunding ? 'Guardando…' : 'Marcar como reembolsado'}
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
       </SlidePanel>

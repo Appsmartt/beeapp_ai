@@ -1,10 +1,12 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   useEffect,
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
   X,
@@ -13,6 +15,7 @@ import {
   Link as LinkIcon,
   ShieldCheck,
   Bot,
+  Bell,
   Eye,
   Share2,
   HelpCircle,
@@ -21,8 +24,10 @@ import {
   LogOut,
   Smartphone,
   UserCheck,
+  BadgeCheck,
+  Sparkles,
 } from 'lucide-react';
-import { getCurrentWebProfile } from '@beeapp/api-client';
+import { getCurrentWebProfile, updateNetworkVisibility } from '@beeapp/api-client';
 import type { CurrentUserProfile } from '@beeapp/shared-types';
 import BuddyLogo from '@/components/shared/BuddyLogo';
 import ProfileAvatar from '@/components/client/ProfileAvatar';
@@ -83,6 +88,24 @@ function getInitials(
   return `${firstInitial}${lastInitial}` || '?';
 }
 
+function isVisibleInNetwork(profile: CurrentUserProfile): boolean {
+  const visibility = String(profile.network_visibility || '')
+    .trim()
+    .toLowerCase();
+
+  if (
+    visibility === 'private'
+    || visibility === 'privado'
+    || visibility === 'contacts'
+    || visibility === 'solo_equipo'
+    || visibility === 'team'
+  ) {
+    return false;
+  }
+
+  return profile.is_public !== false;
+}
+
 function getMenuUser(
   profile: CurrentUserProfile,
   avatarUrl: string | null = null,
@@ -112,6 +135,8 @@ export default function SideMenu({
 
   const [networkVisibility, setNetworkVisibility] =
     useState(true);
+  const [savingVisibility, setSavingVisibility] = useState(false);
+  const [visibilityError, setVisibilityError] = useState('');
 
   const [toastVisible, setToastVisible] = useState(false);
 
@@ -131,6 +156,23 @@ export default function SideMenu({
       initials: getInitials(profile.firstName, profile.lastName),
     }));
   }, [profile]);
+
+  useEffect(() => {
+    if (!menuMotion.mounted) {
+      return undefined;
+    }
+
+    const html = document.documentElement;
+    const previousHtml = html.style.overflow;
+    const previousBody = document.body.style.overflow;
+    html.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      html.style.overflow = previousHtml;
+      document.body.style.overflow = previousBody;
+    };
+  }, [menuMotion.mounted]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -153,6 +195,7 @@ export default function SideMenu({
         }
 
         setMenuUser(getMenuUser(response.profile, avatarUrl));
+        setNetworkVisibility(isVisibleInNetwork(response.profile));
       } catch {
         if (!isMounted) {
           return;
@@ -176,7 +219,40 @@ export default function SideMenu({
     };
   }, [isOpen]);
 
+  const handleToggleVisibility = async () => {
+    if (savingVisibility) {
+      return;
+    }
+
+    const next = !networkVisibility;
+    setNetworkVisibility(next);
+    setSavingVisibility(true);
+    setVisibilityError('');
+
+    try {
+      const auth = await getWebAuth();
+      const response = await updateNetworkVisibility(auth, next);
+      setNetworkVisibility(isVisibleInNetwork(response.profile));
+    } catch (error) {
+      setNetworkVisibility(!next);
+      setVisibilityError(
+        error instanceof Error
+          ? error.message
+          : 'No fue posible guardar la visibilidad.',
+      );
+    } finally {
+      setSavingVisibility(false);
+    }
+  };
+
   const handleLogout = async () => {
+    const confirmed = await confirmAction('¿Estás seguro de que deseas cerrar sesión?', {
+      title: 'Cerrar sesión',
+      confirmLabel: 'Cerrar sesión',
+    });
+    if (!confirmed) {
+      return;
+    }
     try {
       await signOut();
     } finally {
@@ -194,7 +270,27 @@ export default function SideMenu({
     router.push(href);
   };
 
-  const handleShare = () => {
+  const handleShare = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://buddy.ai';
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Buddy AI',
+          text: 'Conecta tus chats, agenda, correo, archivos y servicios con Buddy AI.',
+          url: shareUrl,
+        });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+    } catch {
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+      } catch {
+        // Ignore clipboard rejection
+      }
+    }
     setToastVisible(true);
 
     window.setTimeout(() => {
@@ -217,13 +313,13 @@ export default function SideMenu({
     </button>
   );
 
-  if (!menuMotion.mounted) {
+  if (!menuMotion.mounted || typeof document === 'undefined') {
     return null;
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex justify-end"
+      className="fixed inset-0 z-[100] flex justify-end overflow-hidden"
       aria-hidden={!menuMotion.visible}
     >
       <MotionOverlay
@@ -235,24 +331,24 @@ export default function SideMenu({
       <MotionDrawer
         visible={menuMotion.visible}
         side="right"
-        className="relative z-50 flex h-full overflow-hidden rounded-l-3xl bg-white shadow-2xl"
+        className="relative z-50 flex h-dvh max-h-dvh w-[min(340px,90vw)] shrink-0 overflow-hidden rounded-l-2xl bg-white shadow-2xl sm:rounded-l-3xl"
       >
-        <aside className="flex h-full w-[340px] flex-col overflow-y-auto bg-white">
-          <div className="px-5 pt-5">
+        <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
+          <div className="shrink-0 px-5 pt-4 sm:pt-5">
             <BuddyLogo height={30} />
           </div>
 
-          <div className="flex items-center justify-between border-b border-neutral-100 bg-neutral-50/50 p-5">
-            <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-100 bg-neutral-50/50 p-4 sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
               <ProfileAvatar
                 initials={menuUser.initials}
                 avatarUrl={menuUser.avatarUrl}
                 size="sm"
               />
 
-              <div className="space-y-0.5">
+              <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
-                  <span>{menuUser.name}</span>
+                  <span className="truncate">{menuUser.name}</span>
 
                   {menuUser.isVerified ? (
                     <UserCheck className="h-4 w-4 shrink-0 text-brand-primary" />
@@ -260,7 +356,7 @@ export default function SideMenu({
                 </div>
 
                 {menuUser.email ? (
-                  <p className="text-xs font-normal text-neutral-500">
+                  <p className="truncate text-xs font-normal text-neutral-500">
                     {menuUser.email}
                   </p>
                 ) : null}
@@ -277,7 +373,7 @@ export default function SideMenu({
             </button>
           </div>
 
-          <div className="flex-1 space-y-6 p-4">
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4">
             <div className="space-y-1">
               <div className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                 Mis Negocios
@@ -307,7 +403,13 @@ export default function SideMenu({
               {navItem(
                 '/app/profile/subscription',
                 <CreditCard className="h-4 w-4 text-neutral-500" />,
-                'Suscripción y Verificación',
+                'Suscripción',
+              )}
+
+              {navItem(
+                '/app/profile/verification',
+                <BadgeCheck className="h-4 w-4 text-neutral-500" />,
+                'Verificación de identidad',
               )}
 
               {navItem(
@@ -334,32 +436,51 @@ export default function SideMenu({
                 'Dispositivos',
               )}
 
-              <div className="flex items-center justify-between px-3 py-2.5 text-sm font-normal text-neutral-700">
-                <div className="flex items-center gap-3">
-                  <Eye className="h-4 w-4 text-neutral-500" />
-                  <span>Visibilidad en la red</span>
-                </div>
+              {navItem(
+                '/app/notifications',
+                <Bell className="h-4 w-4 text-neutral-500" />,
+                'Centro de Notificaciones',
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNetworkVisibility((visible) => !visible);
-                  }}
-                  aria-label="Cambiar visibilidad en la red"
-                  className={`relative h-6 w-10 rounded-full p-0.5 transition-colors ${
-                    networkVisibility
+              {navItem(
+                '/app/assistant',
+                <Sparkles className="h-4 w-4 text-neutral-500" />,
+                'Asistente IA',
+              )}
+
+              <div className="px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3 text-sm font-normal text-neutral-700">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Eye className="h-4 w-4 shrink-0 text-neutral-500" />
+                    <span className="truncate">Visibilidad en la red</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingVisibility}
+                    aria-pressed={networkVisibility}
+                    onClick={() => {
+                      void handleToggleVisibility();
+                    }}
+                    aria-label="Cambiar visibilidad en la red"
+                    className={`relative h-6 w-10 shrink-0 rounded-full p-0.5 transition-colors disabled:opacity-60 ${networkVisibility
                       ? 'bg-brand-primary'
                       : 'bg-neutral-300'
-                  }`}
-                >
-                  <span
-                    className={`block h-5 w-5 rounded-full bg-white transition-transform ${
-                      networkVisibility
+                      }`}
+                  >
+                    <span
+                      className={`block h-5 w-5 rounded-full bg-white transition-transform ${networkVisibility
                         ? 'translate-x-4'
                         : 'translate-x-0'
-                    }`}
-                  />
-                </button>
+                        }`}
+                    />
+                  </button>
+                </div>
+                {visibilityError ? (
+                  <p className="mt-1 pl-7 text-[11px] leading-snug text-red-600">
+                    {visibilityError}
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -403,7 +524,7 @@ export default function SideMenu({
             </div>
           </div>
 
-          <div className="border-t border-neutral-100 p-4">
+          <div className="shrink-0 border-t border-neutral-100 p-3 sm:p-4">
             <button
               type="button"
               onClick={() => {
@@ -419,10 +540,11 @@ export default function SideMenu({
       </MotionDrawer>
 
       {toastVisible ? (
-        <div className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-neutral-900 px-4 py-2 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed bottom-6 left-1/2 z-[105] -translate-x-1/2 rounded-full bg-neutral-900 px-4 py-2 text-xs font-semibold text-white shadow-lg">
           Enlace copiado
         </div>
       ) : null}
-    </div>
+    </div>,
+    document.body,
   );
 }

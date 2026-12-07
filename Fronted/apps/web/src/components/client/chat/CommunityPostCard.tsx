@@ -11,30 +11,31 @@ const REACTIONS: { type: ReactionType; icon: typeof ThumbsUp; label: string }[] 
 
 interface CommunityPostCardProps {
   post: CommunityPost;
+  reactionPending: boolean;
   onToggleReaction: (type: ReactionType) => void;
 }
 
-export default function CommunityPostCard({ post, onToggleReaction }: CommunityPostCardProps) {
+export default function CommunityPostCard({ post, reactionPending, onToggleReaction }: CommunityPostCardProps) {
   return (
-    <div className="bg-white rounded-2xl border border-neutral-200 p-4 mb-3 shadow-xs">
-      <div className="flex items-center gap-2.5 mb-2.5">
+    <div className="mb-2 w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-2.5">
+      <div className="mb-1.5 flex items-center gap-2">
         <div
-          className="w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs text-brand-primary shrink-0"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-brand-primary"
           style={{ backgroundColor: post.authorColor }}
         >
           {post.authorInitials}
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-neutral-900 truncate">{post.authorName}</p>
-          <p className="text-[11px] font-normal text-neutral-500">{post.timestamp}</p>
+          <p className="truncate text-sm font-semibold leading-tight text-neutral-900">{post.authorName}</p>
+          <p className="text-[11px] leading-tight text-neutral-500">{post.timestamp}</p>
         </div>
       </div>
 
-      <p className="text-sm text-neutral-900 font-normal leading-relaxed whitespace-pre-wrap">
+      <p className="whitespace-pre-wrap break-words text-sm leading-snug text-neutral-900">
         {post.text}
       </p>
 
-      <div className="flex items-center gap-2 mt-3 pt-3 border-t border-neutral-100">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-neutral-100 pt-1.5">
         {REACTIONS.map(({ type, icon: Icon, label }) => {
           const isMine = post.myReactions.includes(type);
           const count = post.reactions[type] || 0;
@@ -43,14 +44,17 @@ export default function CommunityPostCard({ post, onToggleReaction }: CommunityP
               key={type}
               type="button"
               onClick={() => onToggleReaction(type)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-normal transition-colors ${
+              aria-label={label}
+              aria-pressed={isMine}
+              disabled={reactionPending}
+              className={`flex h-7 min-w-8 items-center justify-center gap-1 rounded-lg px-2 text-xs transition-colors ${
                 isMine
                   ? 'bg-brand-primary/15 text-brand-primary font-semibold'
                   : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
               }`}
               title={label}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
               {count > 0 && <span>{count}</span>}
             </button>
           );

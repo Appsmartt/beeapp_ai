@@ -33,6 +33,7 @@ export interface ChatListItemModel {
   isAI: boolean;
   verified: boolean;
   avatarUrl: string | null;
+  avatarCacheKey: string | null;
   participantCount: number;
   participants: ChatParticipant[];
   raw: ChatConversation;
@@ -436,6 +437,7 @@ export function mapConversationToListItem(
       || directProfile?.avatar_url
       || null
     ),
+    avatarCacheKey: conversation.image_file_id?.trim() || null,
     participantCount: (
       conversation.participants?.filter((participant) => (
         Boolean(participant.joined_at?.trim())
@@ -497,7 +499,14 @@ export function mapChatMessageToModel(
       && message.sender_id === currentUserId
     ),
     isAI: Boolean(options.conversationIsAi),
-    sentByAi: Boolean(message.is_sent_by_ai),
+    sentByAi: (
+      Boolean(message.sender_id)
+      && message.sender_id === currentUserId
+      && Boolean(
+        message.is_sent_by_ai
+        || (message.metadata as Record<string, unknown> | undefined)?.sent_by_ai,
+      )
+    ),
     type: toUiMessageType(message.message_type),
     location: message.message_type === 'location'
       ? parseChatLocation(message.metadata)

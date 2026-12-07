@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Bell,
   FileText,
@@ -94,6 +96,7 @@ export default function ModuleNotificationBell({
   moduleId,
   placement = 'sidebar',
 }: ModuleNotificationBellProps) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -181,8 +184,8 @@ export default function ModuleNotificationBell({
 
   const popoverClassName =
     placement === 'header'
-      ? 'absolute right-0 top-12 z-50 w-80 rounded-2xl border border-neutral-200 bg-white p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-150'
-      : 'absolute bottom-0 left-12 z-50 w-80 rounded-2xl border border-neutral-200 bg-white p-4 shadow-xl animate-in fade-in slide-in-from-left-2 duration-150';
+      ? 'fixed inset-x-3 top-14 z-50 rounded-2xl border border-neutral-200 bg-white p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-150 sm:absolute sm:inset-auto sm:right-0 sm:top-12 sm:w-80'
+      : 'fixed inset-x-3 bottom-20 z-50 rounded-2xl border border-neutral-200 bg-white p-4 shadow-xl animate-in fade-in slide-in-from-left-2 duration-150 sm:absolute sm:inset-auto sm:bottom-0 sm:left-12 sm:w-80';
 
   return (
     <div className="relative" ref={popoverRef}>
@@ -196,12 +199,14 @@ export default function ModuleNotificationBell({
 
           void handleOpen();
         }}
-        className="relative flex h-10 w-10 items-center justify-center rounded-xl text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        className={`relative flex items-center justify-center rounded-xl text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 ${
+          placement === 'header' ? 'h-9 w-9 md:h-10 md:w-10' : 'h-10 w-10'
+        }`}
         title={`Notificaciones de ${moduleId}`}
         aria-label={`Notificaciones de ${moduleId}`}
         aria-expanded={open}
       >
-        <Bell className="h-5 w-5" />
+        <Bell className="h-[18px] w-[18px] md:h-5 md:w-5" />
 
         {unreadCount > 0 && (
           <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white">
@@ -239,29 +244,52 @@ export default function ModuleNotificationBell({
                 Sin notificaciones nuevas
               </p>
             ) : (
-              notifications.map((notification) => (
-                <div
-                  key={notification.id}
-                  className="rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-2.5 text-xs text-neutral-900"
-                >
-                  <div className="mb-1 flex items-center gap-2">
-                    <NotificationIcon notification={notification} />
+              notifications.map((notification) => {
+                const meta = (notification.metadata as Record<string, unknown> | null) ?? {};
+                const conversationId = typeof meta.conversation_id === 'string' ? meta.conversation_id : null;
+                return (
+                  <button
+                    key={notification.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      if (conversationId) {
+                        router.push(`/app?openChat=${encodeURIComponent(conversationId)}`);
+                        return;
+                      }
+                      router.push('/app/notifications');
+                    }}
+                    className="w-full rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-2.5 text-left text-xs text-neutral-900 transition hover:bg-brand-primary/10"
+                  >
+                    <div className="mb-1 flex items-center gap-2">
+                      <NotificationIcon notification={notification} />
 
-                    <span className="truncate text-xs font-medium">
-                      {notification.title}
-                    </span>
+                      <span className="truncate text-xs font-medium">
+                        {notification.title}
+                      </span>
 
-                    <span className="ml-auto shrink-0 text-[10px] text-neutral-400">
-                      {formatTime(notification.created_at)}
-                    </span>
-                  </div>
+                      <span className="ml-auto shrink-0 text-[10px] text-neutral-400">
+                        {formatTime(notification.created_at)}
+                      </span>
+                    </div>
 
-                  <p className="line-clamp-2 text-[11px] font-normal text-neutral-500">
-                    {notification.body}
-                  </p>
-                </div>
-              ))
+                    <p className="line-clamp-2 text-[11px] font-normal text-neutral-500">
+                      {notification.body}
+                    </p>
+                  </button>
+                );
+              })
             )}
+          </div>
+
+          <div className="mt-3 border-t border-neutral-100 pt-2.5 text-center">
+            <Link
+              href="/app/notifications"
+              onClick={() => setOpen(false)}
+              className="text-xs font-semibold text-brand-primary hover:underline"
+            >
+              Ver todas las notificaciones
+            </Link>
           </div>
         </div>
       )}

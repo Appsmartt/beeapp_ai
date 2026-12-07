@@ -18,7 +18,6 @@ import CommunityRoute from '../../../app/(main)/chat/community';
 import CommunityProfileRoute from '../../../app/(main)/chat/community-profile';
 import StorageScreen from '../../../app/(main)/storage/index';
 import StoragePreviewScreen from '../../../app/(main)/storage/preview';
-import StorageSignScreen from '../../../app/(main)/storage/sign';
 import CalendarScreen from '../../../app/(main)/calendar/index';
 import CalendarDetailScreen from '../../../app/(main)/calendar/detail';
 import CalendarEditScreen from '../../../app/(main)/calendar/edit';
@@ -26,6 +25,7 @@ import CalendarEditScreen from '../../../app/(main)/calendar/edit';
 // abre desde la pestaña Contactos del módulo de Chat
 import ContactDetailScreen from '../../../app/(main)/contacts/detail';
 import BuddyServicesManageBusinessScreen from '../../../app/(main)/beeservices/manage/[businessId]';
+import BuddyServicesBusinessMetricsScreen from '../../../app/(main)/beeservices/manage/[businessId]/metrics';
 import BuddyServicesManageProfileScreen from '../../../app/(main)/beeservices/manage/[businessId]/profile';
 import BuddyServicesManageHoursScreen from '../../../app/(main)/beeservices/manage/[businessId]/hours';
 import BuddyServicesOperationScreen from '../../../app/(main)/beeservices/manage/[businessId]/operation';
@@ -71,12 +71,12 @@ export const EMBEDDED_SCREENS: Record<string, ComponentType<any>> = {
   '/(main)/chat/community-profile': CommunityProfileRoute,
   '/(main)/storage': StorageScreen,
   '/(main)/storage/preview': StoragePreviewScreen,
-  '/(main)/storage/sign': StorageSignScreen,
   '/(main)/calendar': CalendarScreen,
   '/(main)/calendar/detail': CalendarDetailScreen,
   '/(main)/calendar/edit': CalendarEditScreen,
   '/(main)/contacts/detail': ContactDetailScreen,
   '/(main)/beeservices/manage/[businessId]': BuddyServicesManageBusinessScreen,
+  '/(main)/beeservices/manage/[businessId]/metrics': BuddyServicesBusinessMetricsScreen,
   '/(main)/beeservices/manage/[businessId]/profile': BuddyServicesManageProfileScreen,
   '/(main)/beeservices/manage/[businessId]/hours': BuddyServicesManageHoursScreen,
   '/(main)/beeservices/manage/[businessId]/operation': BuddyServicesOperationScreen,
