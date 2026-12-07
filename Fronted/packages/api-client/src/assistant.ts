@@ -9,6 +9,22 @@ import type {
     } from '@beeapp/shared-types';
 
 import { api } from './client';
+import { getSupabase } from './supabase';
+
+export async function getLatestAssistantMessage(
+    userId: string,
+): Promise<Pick<AssistantMessage, 'content' | 'created_at'> | null> {
+    const { data, error } = await getSupabase()
+        .from('assistant_messages')
+        .select('content, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+    return data;
+}
 
 export function getAssistantSettings(
     auth: AuthCredentials,

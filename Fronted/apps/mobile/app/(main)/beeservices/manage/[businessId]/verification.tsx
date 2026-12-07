@@ -59,7 +59,11 @@ function verificationLabel(
     return "Verificación solicitada";
   }
 
-  if (status === "requires_correction" || status === "rejected") {
+  if (status === "requires_correction") {
+    return "Corrección requerida";
+  }
+
+  if (status === "rejected") {
     return "Verificación rechazada";
   }
 
@@ -250,7 +254,7 @@ export default function CommercialVerificationScreen() {
             tax_id: taxId.trim(),
             business_address: businessAddress.trim(),
             review_note: optionalText(reviewNote),
-            declaration_accepted: true,
+            declaration_accepted: declarationAccepted,
             declaration_version: DECLARATION_VERSION,
           },
         );

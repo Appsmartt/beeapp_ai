@@ -10,7 +10,7 @@ export default function PrivacyPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void loadLegalContent()
+    void loadLegalContent({ fresh: true })
       .then((content) => setPrivacy(content.privacy))
       .finally(() => setLoading(false));
   }, []);

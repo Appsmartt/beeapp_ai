@@ -107,6 +107,7 @@ export interface AuthenticatedUser {
 
 export interface LoginUserResponse {
   message: string;
+  phone_to_verify?: string | null;
   session: SupabaseAuthSession;
   user: AuthenticatedUser & {
     first_name?: string;
@@ -168,11 +169,23 @@ export type ProfileVerificationStatus =
   | 'verificado'
   | 'rechazado';
 
+export interface ProfileVerificationDocument {
+  file_id: string;
+  name: string;
+  mime_type?: string | null;
+  doc_type?: string | null;
+}
+
 export interface ProfileVerificationRequest {
-  submitted_at: string;
+  submitted_at?: string | null;
   status: ProfileVerificationStatus;
-  pending_requirements: string[];
+  pending_requirements?: string[];
   document_file_id?: string | null;
+  documents?: ProfileVerificationDocument[];
+  note?: string | null;
+  review_reason?: string | null;
+  reviewed_at?: string | null;
+  cancelled_at?: string | null;
 }
 
 export interface CurrentUserProfile
@@ -224,6 +237,11 @@ export interface RemoveProfileAvatarResponse {
   profile: CurrentUserProfile;
 }
 
+export interface SubmitProfileVerificationPayload {
+  documents: ProfileVerificationDocument[];
+  note?: string | null;
+}
+
 export interface SubmitProfileVerificationResponse {
   message: string;
   profile: CurrentUserProfile;
@@ -252,7 +270,12 @@ export interface CreateQrLoginChallengePayload {
 export interface ActivateWebSessionPayload {
   challenge_token: string;
   browser_nonce: string;
+  phone_code?: string;
 }
+
+export type ActivateWebSessionResult =
+  | { status: 'SIGNED_IN' }
+  | { status: 'PHONE_OTP_REQUIRED'; phone_hint: string };
 
 export interface QrLoginChallengeResponse {
   challenge_token: string;

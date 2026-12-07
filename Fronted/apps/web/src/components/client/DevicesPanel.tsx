@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, LogOut, Monitor, QrCode, Shield, Smartphone, Trash2 } from 'lucide-react';
@@ -83,7 +84,7 @@ export function DevicesPanel() {
   }, [loadDevices]);
 
   const handleSignOutDevice = async (id: string) => {
-    if (!confirm('¿Cerrar sesión en este dispositivo?')) return;
+    if (!await confirmAction('¿Cerrar sesión en este dispositivo?')) return;
     setBusyId(id);
     try {
       const auth = await getWebAuth();
@@ -97,7 +98,7 @@ export function DevicesPanel() {
   };
 
   const handleSignOutAll = async () => {
-    if (!confirm('¿Cerrar sesión en todos los demás dispositivos vinculados?')) return;
+    if (!await confirmAction('¿Cerrar sesión en todos los demás dispositivos vinculados?')) return;
     setBusyId('all');
     try {
       const auth = await getWebAuth();
@@ -111,7 +112,7 @@ export function DevicesPanel() {
   };
 
   const handleSignOutEveryDevice = async () => {
-    if (!confirm('¿Cerrar todas las sesiones activas, incluida la de este navegador?')) return;
+    if (!await confirmAction('¿Cerrar todas las sesiones activas, incluida la de este navegador?')) return;
     setBusyId('every');
     try {
       const auth = await getWebAuth();

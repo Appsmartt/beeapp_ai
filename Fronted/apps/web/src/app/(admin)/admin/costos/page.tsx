@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { getAdminCostReport, setAdminSetting, type AdminCostReport } from '@beeapp/api-client';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 
 const PRICE_FIELDS: Array<[keyof AdminCostReport['unitPrices'], string, string]> = [
   ['aiCredit', 'Crédito de IA', 'cost_ai_credit_usd'],
@@ -78,7 +79,7 @@ export default function CostosPage() {
       await setAdminSetting('cost_alert_plus_usd', thresholds.plus);
       await setAdminSetting('cost_alert_pro_usd', thresholds.pro);
       setReport(await getAdminCostReport());
-      setMessage('Precios y umbrales guardados.');
+      void showAdminSuccess('Los precios unitarios y umbrales se guardaron correctamente.', 'Precios actualizados');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'No se pudieron guardar los precios.');
     }

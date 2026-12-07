@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import {
   adoptSupabaseSession,
   ApiRequestError,
@@ -32,6 +33,29 @@ import { clearStorageStore } from '../stores/storageStore';
 import { clearCalendarStore } from '../stores/calendarStore';
 
 let cachedAuthUserId: string | null = null;
+type AuthSessionListener = (session: PersistedAuthSession | null) => void;
+const authSessionListeners = new Set<AuthSessionListener>();
+
+export function subscribeAuthSession(
+  listener: AuthSessionListener,
+): () => void {
+  authSessionListeners.add(listener);
+  return () => {
+    authSessionListeners.delete(listener);
+  };
+}
+
+function notifyAuthSessionListeners(
+  session: PersistedAuthSession | null,
+): void {
+  authSessionListeners.forEach((listener) => {
+    try {
+      listener(session);
+    } catch {
+      // Un listener defectuoso no debe impedir notificar al resto.
+    }
+  });
+}
 
 export function getCachedAuthUserId(): string | null {
   return cachedAuthUserId;
@@ -155,6 +179,8 @@ export async function saveAuthSession(
   } catch {
     // La sesión local sigue válida si Supabase todavía no está listo.
   }
+
+  notifyAuthSessionListeners(authSession);
 }
 
 /**
@@ -299,6 +325,44 @@ export async function refreshAuthSession(): Promise<
   }
 }
 
+export async function saveVerifiedMobileSession(
+  stored: PersistedAuthSession,
+): Promise<PersistedAuthSession> {
+  const supabase = getSupabase();
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error || !session || session.user.id !== stored.user.id || !session.user.phone_confirmed_at) {
+    throw new Error('No se pudo comprobar la sesión del celular verificado.');
+  }
+
+  let deviceSessionId = stored.deviceSessionId;
+  if (deviceSessionId) {
+    const { data: active, error: checkError } = await supabase.rpc('has_active_device');
+    if (checkError) throw new Error('No fue posible verificar este dispositivo.');
+    if (!active) deviceSessionId = null;
+  }
+
+  if (!deviceSessionId) {
+    const { data, error: deviceError } = await supabase.rpc('register_device_session', {
+      p_device_name: 'Buddy AI',
+      p_platform: Platform.OS,
+      p_device_type: 'MOBILE',
+      p_user_agent: 'buddy-ai-mobile',
+    });
+    if (deviceError || typeof data !== 'string' || !data) {
+      throw new Error('No fue posible activar este dispositivo. Inténtalo de nuevo.');
+    }
+    deviceSessionId = data;
+  }
+
+  const verifiedSession = {
+    session: mapAuthSession(session),
+    user: { ...stored.user, phone: session.user.phone ?? null },
+    deviceSessionId,
+  };
+  await saveAuthSession(verifiedSession);
+  return verifiedSession;
+}
+
 export async function getValidAuthSession(): Promise<
   PersistedAuthSession | null
 > {
@@ -440,6 +504,7 @@ export async function clearAuthSession(): Promise<void> {
   }
 
   rememberAuthUserId(null);
+  notifyAuthSessionListeners(null);
   await clearChatConversationsCache();
   const results = await Promise.allSettled([
     SecureStore.deleteItemAsync(AUTH_SESSION_KEY),

@@ -29,6 +29,7 @@ import {
   sendChatMessage,
   updateChatGroup,
   updateChatConversationPinned,
+  updateChatConversationArchived,
   updateChatConversationNotifications,
 } from '@beeapp/api-client';
 import type {
@@ -1208,7 +1209,7 @@ export function useChatConversations(
         mapConversationToListItem(
           {
             ...conversation,
-            is_archived: isChatConversationArchived(
+            is_archived: conversation.is_archived ?? isChatConversationArchived(
               conversation.id,
             ),
           },
@@ -1964,10 +1965,14 @@ export function useChatConversations(
       });
     }
 
-    setChatConversationArchived(
-      normalizedConversationId,
-      true,
-    );
+    if (conversation.conversation_type !== 'ai') {
+      const credentials = await getValidSessionCredentials();
+      if (!credentials) throw new Error('Inicia sesión para archivar el chat.');
+      await updateChatConversationArchived(credentials, normalizedConversationId, true);
+      const current = getStoredConversations().find((item) => item.id === normalizedConversationId);
+      if (current) upsertChatConversation({ ...current, is_archived: true });
+    }
+    setChatConversationArchived(normalizedConversationId, true);
 
     setRawConversations([
       ...getStoredConversations(),
@@ -2001,10 +2006,14 @@ export function useChatConversations(
       });
     }
 
-    setChatConversationArchived(
-      normalizedConversationId,
-      false,
-    );
+    if (conversation.conversation_type !== 'ai') {
+      const credentials = await getValidSessionCredentials();
+      if (!credentials) throw new Error('Inicia sesión para restaurar el chat.');
+      await updateChatConversationArchived(credentials, normalizedConversationId, false);
+      const current = getStoredConversations().find((item) => item.id === normalizedConversationId);
+      if (current) upsertChatConversation({ ...current, is_archived: false });
+    }
+    setChatConversationArchived(normalizedConversationId, false);
 
     setRawConversations([
       ...getStoredConversations(),
@@ -2013,7 +2022,10 @@ export function useChatConversations(
 
   const isArchived = useCallback((
     conversationId: string,
-  ) => isChatConversationArchived(conversationId), []);
+  ) => (
+    getStoredConversations().find((item) => item.id === conversationId)?.is_archived
+    ?? isChatConversationArchived(conversationId)
+  ), []);
 
   const searchUsers = useCallback(async (
     query: string,
@@ -2080,7 +2092,7 @@ export function useChatConversations(
             visibleConversationIds === null
             || visibleConversationIds.has(conversation.id)
             || conversation.is_pinned
-            || isChatConversationArchived(conversation.id)
+            || (conversation.is_archived ?? isChatConversationArchived(conversation.id))
           )
         )
       ))
@@ -2088,7 +2100,7 @@ export function useChatConversations(
       mapConversationToListItem(
         {
           ...conversation,
-          is_archived: isChatConversationArchived(
+          is_archived: conversation.is_archived ?? isChatConversationArchived(
             conversation.id,
           ),
         },

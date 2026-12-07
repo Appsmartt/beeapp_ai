@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Users } from 'lucide-react';
 import {
@@ -18,6 +19,8 @@ import {
   removeChatPinProtection,
   saveChatConversationCategories,
   searchChatRecipients,
+  startCall,
+  updateChatConversationArchived,
   updateChatConversationNotifications,
   updateChatConversationPinned,
   uploadCurrentWebStorageFiles,
@@ -31,6 +34,7 @@ import { CommunityItem } from '@/lib/client/communities';
 import { StatusItem } from '@/lib/client/statuses';
 import { ContactItem, contactColor, contactInitials } from '@/lib/client/contacts';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { subscribeChatSync } from '@/lib/client/chatRealtime';
 import {
   getRememberedChatIdentity,
   getWebAuth,
@@ -85,7 +89,7 @@ interface ChatModuleProps {
   section: ChatSection;
   onSectionChange: (section: ChatSection) => void;
   onOpenModule?: (key: QuickModuleKey) => void;
-  onConversationOpenChange?: (open: boolean) => void;
+  onChatDetailOpenChange?: (open: boolean) => void;
   onChatModalOpenChange?: (open: boolean) => void;
   onOpenSearchHit?: (hit: HomeSearchHit) => void;
 }
@@ -94,11 +98,11 @@ export default function ChatModule({
   section,
   onSectionChange,
   onOpenModule,
-  onConversationOpenChange,
+  onChatDetailOpenChange,
   onChatModalOpenChange,
   onOpenSearchHit,
 }: ChatModuleProps) {
-  const { profile } = useAuth();
+  const { profile, sessionConfirmed } = useAuth();
   const homeSearch = useHomeModuleSearch(['chat', 'contacto']);
   const chatListSearchActive = (
     homeSearch.active
@@ -115,8 +119,15 @@ export default function ChatModule({
   const [contacts, setContacts] = useState<ContactItem[]>([]);
 
   const [selectedChat, setSelectedChat] = useState<ChatItem | null>(null);
+  const selectedChatId = useRef<string | null>(null);
+  const [messageRefresh, setMessageRefresh] = useState(0);
   const [selectedCommunity, setSelectedCommunity] = useState<CommunityItem | null>(null);
   const [selectedContact, setSelectedContact] = useState<ContactItem | null>(null);
+  const [contactCall, setContactCall] = useState<{
+    isVideo: boolean;
+    credentials: Awaited<ReturnType<typeof startCall>>;
+  }>();
+  const startingContactCall = useRef(false);
   const [viewingProfile, setViewingProfile] = useState<'chat' | 'community' | null>(null);
 
   const [lockedChat, setLockedChat] = useState<ChatItem | null>(null);
@@ -189,6 +200,67 @@ export default function ChatModule({
     };
   }, [profile?.id]);
 
+  useEffect(() => {
+    selectedChatId.current = selectedChat?.id ?? null;
+  }, [selectedChat?.id]);
+
+  useEffect(() => {
+    if (!profile?.id || !sessionConfirmed) return;
+    let active = true;
+    let refreshing = false;
+    let inboxPending = false;
+    let messagesPending = false;
+    let timer: number | undefined;
+
+    const flush = async () => {
+      timer = undefined;
+      if (messagesPending) {
+        messagesPending = false;
+        setMessageRefresh((revision) => revision + 1);
+      }
+      if (refreshing || !inboxPending) return;
+      inboxPending = false;
+      refreshing = true;
+      try {
+        const inbox = await loadInbox({ announcePresence: false });
+        if (!active) return;
+        setChats(inbox.chats);
+        setCategories(inbox.categories);
+      } catch {
+        // Keep the displayed inbox during a transient failure.
+      } finally {
+        refreshing = false;
+        if (active && inboxPending && timer === undefined) {
+          timer = window.setTimeout(() => void flush(), 200);
+        }
+      }
+    };
+
+    const queueRefresh = (conversationId?: string, inboxOnly = false) => {
+      inboxPending = true;
+      if (!inboxOnly && (!conversationId || conversationId === selectedChatId.current)) {
+        messagesPending = true;
+      }
+      if (timer === undefined) timer = window.setTimeout(() => void flush(), 200);
+    };
+    const refresh = () => queueRefresh();
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const unsubscribe = subscribeChatSync(profile.id, queueRefresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      unsubscribe();
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refreshVisible);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, [profile?.id, sessionConfirmed]);
+
   const inContacts = section === 'contacts' || section === 'calls' || section === 'discover';
   const contactsTab: ContactsTab = section === 'calls' ? 'calls' : networkTab;
 
@@ -229,6 +301,7 @@ export default function ChatModule({
   };
 
   const openChatWith = (chat: ChatItem) => {
+    setContactCall(undefined);
     setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, unreadCount: 0 } : c)));
     setSelectedChat(chat);
     setSelectedCommunity(null);
@@ -301,62 +374,99 @@ export default function ChatModule({
     }).catch(() => undefined);
   };
 
-  const startDirectChat = (name: string, recipientIdentityId?: string | null) => {
+  const startDirectChat = (name: string, recipientIdentityId?: string | null, video?: boolean) => {
     const existing = chats.find(
       (chat) =>
         !chat.isGroup
         && !chat.isAI
-        && (
-          (recipientIdentityId && chat.peerIdentityId === recipientIdentityId)
-          || chat.name.toLowerCase() === name.trim().toLowerCase()
-        ),
+        && (recipientIdentityId
+          ? chat.peerIdentityId === recipientIdentityId
+          : chat.name.toLowerCase() === name.trim().toLowerCase()),
     );
-    if (existing) {
+    if (existing && video === undefined) {
       onSectionChange('chats');
       handleChatPress(existing);
       return;
     }
+    if (existing?.isProtected && video !== undefined) {
+      showProtectionNotice('Desbloquea el chat con tu PIN para llamar.');
+      handleChatPress(existing);
+      return;
+    }
     const identityId = getRememberedChatIdentity();
-    if (!identityId) return;
+    if (!identityId) {
+      showProtectionNotice('No fue posible identificar tu sesión de chat.');
+      return;
+    }
+    if (startingContactCall.current) return;
+    if (video !== undefined) startingContactCall.current = true;
     void getWebAuth().then(async (auth) => {
       let targetIdentityId = recipientIdentityId || '';
       if (!targetIdentityId) {
         const found = await searchChatRecipients(auth, name, 5);
         const recipient = found.users[0];
-        if (!recipient) return;
+        if (!recipient) throw new Error('No fue posible encontrar al destinatario.');
         targetIdentityId = recipient.id;
       }
-      const created = await createDirectChatConversation(auth, {
-        sender_identity_id: identityId,
-        recipient_identity_id: targetIdentityId,
-      });
-      const inbox = await loadInbox();
-      setChats(inbox.chats);
-      const chat = inbox.chats.find((item) => item.id === created.conversation.id);
-      if (chat) {
-        onSectionChange('chats');
-        openChatWith(chat);
+      let chat = existing;
+      if (!chat) {
+        const created = await createDirectChatConversation(auth, {
+          sender_identity_id: identityId,
+          recipient_identity_id: targetIdentityId,
+        });
+        const inbox = await loadInbox();
+        setChats(inbox.chats);
+        chat = inbox.chats.find((item) => item.id === created.conversation.id);
       }
-    }).catch(() => undefined);
+      if (!chat) throw new Error('No fue posible abrir el chat directo.');
+      if (video === undefined || chat.isProtected) {
+        handleChatPress(chat);
+        return;
+      }
+      const actorIdentityId = chat.postingIdentityId || identityId;
+      const credentials = await startCall(auth, chat.id, {
+        actor_identity_id: actorIdentityId,
+        call_type: video ? 'video' : 'voice',
+      });
+      openChatWith(chat);
+      setContactCall({ isVideo: video, credentials });
+    }).catch((error: unknown) => {
+      showProtectionNotice(error instanceof Error ? error.message : 'No fue posible completar la acción.');
+    }).finally(() => {
+      if (video !== undefined) startingContactCall.current = false;
+    });
   };
 
   const handleArchiveChat = (id: string, explicitArchived?: boolean) => {
+    const target = chats.find((chat) => chat.id === id);
+    if (!target) return;
+    const nextArchived = explicitArchived ?? !target.isArchived;
+    if (!target.isAI) {
+      void getWebAuth()
+        .then((auth) => updateChatConversationArchived(auth, id, nextArchived))
+        .then(({ archived }) => setChats((current) => current.map((chat) => (
+          chat.id === id ? { ...chat, isArchived: archived } : chat
+        ))))
+        .catch((error: unknown) => {
+          showProtectionNotice(error instanceof Error ? error.message : 'No fue posible actualizar el chat.');
+        });
+      return;
+    }
+
     setChats((prev) => {
-      const target = prev.find((c) => c.id === id);
-      const nextArchived = explicitArchived !== undefined ? explicitArchived : !target?.isArchived;
       archivePatchesRef.current[id] = nextArchived;
       writeArchivedChatPatch(id, nextArchived);
       return prev.map((c) => (c.id === id ? { ...c, isArchived: nextArchived } : c));
     });
   };
 
-  const handleDeleteChat = (id: string) => {
+  const handleDeleteChat = async (id: string) => {
     const target = chats.find((c) => c.id === id);
     if (!target || target.isAI) return;
     const message = target.isGroup
       ? `¿Salir y eliminar el grupo "${target.name}" de tu bandeja?`
       : `¿Eliminar la conversación con "${target.name}"?`;
-    if (!confirm(message)) return;
+    if (!await confirmAction(message)) return;
     setChats((prev) => prev.filter((c) => c.id !== id));
     if (selectedChat?.id === id) setSelectedChat(null);
     const identityId = target.postingIdentityId || getRememberedChatIdentity();
@@ -369,10 +479,10 @@ export default function ChatModule({
     });
   };
 
-  const handleDeleteCategory = (categoryId: string) => {
+  const handleDeleteCategory = async (categoryId: string) => {
     const cat = categories.find((c) => c.id === categoryId);
     if (!cat) return;
-    if (!confirm(`¿Eliminar la categoría "${cat.name}"?`)) return;
+    if (!await confirmAction(`¿Eliminar la categoría "${cat.name}"?`)) return;
     setCategories((prev) => prev.filter((c) => c.id !== categoryId));
     if (activeCategoryId === categoryId) setActiveCategoryId(null);
     const identityId = getRememberedChatIdentity();
@@ -400,6 +510,9 @@ export default function ChatModule({
         <GroupInvitesPanel
           onAccepted={(conversationId) => {
             setInvitesOpen(false);
+            void loadCommunities(profile?.id || '')
+              .then(setCommunities)
+              .catch(() => undefined);
             void loadInbox()
               .then((inbox) => {
                 setChats(inbox.chats);
@@ -432,7 +545,7 @@ export default function ChatModule({
           onSelectContact={setSelectedContact}
           onCreateContact={() => setCreatingContact(true)}
           onStartChat={(contactName) => startDirectChat(contactName)}
-          onStartCall={(contactName) => startDirectChat(contactName)}
+          onStartCall={(contactName, video) => startDirectChat(contactName, undefined, video)}
           homeSearchQuery={contactListSearchActive ? homeSearch.query : ''}
         />
       );
@@ -583,12 +696,11 @@ export default function ChatModule({
       if (!selectedContact) return null;
       return (
         <ContactDetail
+          key={selectedContact.id}
           contact={selectedContact}
           onBack={() => setSelectedContact(null)}
-          onSendMessage={() => startDirectChat(selectedContact.name)}
-          onStartCall={() => {
-            startDirectChat(selectedContact.name);
-          }}
+          onSendMessage={() => startDirectChat(selectedContact.name, selectedContact.linkedUserId)}
+          onStartCall={(video) => startDirectChat(selectedContact.name, selectedContact.linkedUserId, video)}
           onContactDeleted={(deletedId) => {
             setContacts((prev) => prev.filter((c) => c.id !== deletedId));
             setSelectedContact(null);
@@ -615,13 +727,35 @@ export default function ChatModule({
         />
       );
     }
-    if (viewingProfile === 'community' && selectedCommunity) return <CommunityProfile community={selectedCommunity} onBack={() => setViewingProfile(null)} />;
-    if (selectedCommunity) return <CommunityScreen community={selectedCommunity} onBack={() => setSelectedCommunity(null)} onOpenProfile={() => setViewingProfile('community')} />;
+    if (viewingProfile === 'community' && selectedCommunity) {
+      return (
+        <CommunityProfile
+          key={selectedCommunity.id}
+          community={selectedCommunity}
+          onBack={() => setViewingProfile(null)}
+          onDetailsSaved={(details) => {
+            const patch = { ...details, initials: contactInitials(details.name) };
+            setCommunities((current) => current.map((community) => (
+              community.id === selectedCommunity.id ? { ...community, ...patch } : community
+            )));
+            setSelectedCommunity((current) => current?.id === selectedCommunity.id ? { ...current, ...patch } : current);
+          }}
+          onCommunityRemoved={() => {
+            setCommunities((current) => current.filter((community) => community.id !== selectedCommunity.id));
+            setSelectedCommunity(null);
+            setViewingProfile(null);
+          }}
+        />
+      );
+    }
+    if (selectedCommunity) return <CommunityScreen key={selectedCommunity.id} community={selectedCommunity} onBack={() => setSelectedCommunity(null)} onOpenProfile={() => setViewingProfile('community')} />;
     if (selectedChat) {
       return (
         <ChatConversation
           key={selectedChat.id}
           chat={selectedChat}
+          initialCall={contactCall?.credentials.call.conversation_id === selectedChat.id ? contactCall : undefined}
+          messageRefresh={messageRefresh}
           onBack={() => setSelectedChat(null)}
           onOpenProfile={() => setViewingProfile('chat')}
           onOpenAiSettings={() => setAiSettingsOpen(true)}
@@ -683,11 +817,13 @@ export default function ChatModule({
     !paneOpen
     && (homeSearch.filter !== 'todos' || homeSearch.query.trim().length > 0)
   );
-  const conversationOpen = selectedChat != null;
+  const communityOpen = !inContacts && selectedCommunity != null;
+  const contactOpen = inContacts && selectedContact != null;
+  const chatDetailOpen = selectedChat != null || communityOpen || contactOpen;
 
   useEffect(() => {
-    onConversationOpenChange?.(conversationOpen);
-  }, [conversationOpen, onConversationOpenChange]);
+    onChatDetailOpenChange?.(chatDetailOpen);
+  }, [chatDetailOpen, onChatDetailOpenChange]);
 
   const chatModalOpen = creatingContact
     || creatingStatus

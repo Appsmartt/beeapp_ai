@@ -183,8 +183,8 @@ export default function DevicesScreen() {
       await loadDevices();
 
       appAlert(
-        'Acceso autorizado',
-        'El acceso quedó autorizado en Buddy Web.',
+        'Escaneo aprobado',
+        'Tu teléfono aprobó el acceso. Continúa en la pantalla de Buddy Web.',
       );
     } catch (error) {
       appAlert(

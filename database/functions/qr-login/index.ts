@@ -20,7 +20,7 @@ const corsHeaders: Record<string, string> = {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
 
@@ -39,7 +39,7 @@ Deno.serve(async (request: Request) => {
 
   if (action === "create") {
     const token = crypto.randomUUID() + crypto.randomUUID();
-    const nonce = String(body.browser_nonce || "").trim() || crypto.randomUUID();
+    const nonce = crypto.randomUUID() + crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
     const { error } = await supabase.from("qr_logins").insert({
       token_hash: await sha256(token),
@@ -59,7 +59,7 @@ Deno.serve(async (request: Request) => {
       .eq("token_hash", await sha256(token))
       .maybeSingle();
     if (error || !data) return json({ error: "NOT_FOUND", message: "No encontramos el código." }, 404);
-    if (data.status === "pending" && new Date(String(data.expires_at)).getTime() < Date.now()) {
+    if (data.status !== "consumed" && new Date(String(data.expires_at)).getTime() <= Date.now()) {
       return json({ status: "EXPIRED", expires_at: data.expires_at });
     }
     return json({ status: upperStatus(String(data.status)), expires_at: data.expires_at });
@@ -99,21 +99,26 @@ Deno.serve(async (request: Request) => {
       })
       .eq("id", pending.data.id)
       .eq("status", "pending")
+      .gt("expires_at", new Date().toISOString())
       .select("id, status")
       .maybeSingle();
     if (error || !data) return json({ error: "CHALLENGE_NOT_PENDING", message: "El código QR no es válido." }, 400);
     return json({
-      message: "El acceso quedó autorizado en Buddy Web.",
+      message: "Aprobaste el acceso. Continúa en la pantalla de Buddy Web.",
       device: data,
     });
   }
 
   if (action === "activate") {
     const token = String(body.challenge_token || "");
+    const nonce = String(body.browser_nonce || "");
+    if (!token || !nonce) return json({ error: "INVALID_CHALLENGE", message: "Genera un QR nuevo en este navegador." }, 400);
+    const nonceHash = await sha256(nonce);
     const found = await supabase
       .from("qr_logins")
       .select("id, status, expires_at, approved_by, consumed_at")
       .eq("token_hash", await sha256(token))
+      .eq("browser_nonce_hash", nonceHash)
       .maybeSingle();
     const row = found.data;
     if (found.error || !row) return json({ error: "NOT_FOUND", message: "El código no existe." }, 404);
@@ -126,35 +131,65 @@ Deno.serve(async (request: Request) => {
     }
 
     const account = await supabase.auth.admin.getUserById(row.approved_by);
-    const email = account.data.user?.email;
-    if (!email) return json({ error: "NO_EMAIL", message: "La cuenta no tiene correo para abrir la sesión." }, 400);
-
-    const link = await supabase.auth.admin.generateLink({ type: "magiclink", email });
-    const tokenHash = link.data.properties?.hashed_token;
-    if (link.error || !tokenHash) {
-      return json({ error: "SESSION_FAILED", message: "No fue posible abrir la sesión web." }, 400);
+    if (account.error || !account.data.user) {
+      return json({ error: "ACCOUNT_LOOKUP_FAILED", message: "No fue posible consultar la cuenta. Intenta con un código nuevo." }, 502);
     }
-
+    const user = account.data.user;
     const anon = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+      { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
     );
-    const verified = await anon.auth.verifyOtp({ type: "magiclink", token_hash: tokenHash });
-    if (verified.error || !verified.data.session) {
-      return json({ error: "SESSION_FAILED", message: "No fue posible abrir la sesión web." }, 400);
+
+    const challengeId = row.id;
+    async function consumeApproval(): Promise<boolean> {
+      const now = new Date().toISOString();
+      const result = await supabase.from("qr_logins")
+        .update({ status: "consumed", consumed_at: now })
+        .eq("id", challengeId).eq("status", "approved").eq("approved_by", user.id)
+        .eq("browser_nonce_hash", nonceHash).is("consumed_at", null).gt("expires_at", now)
+        .select("id").maybeSingle();
+      return !result.error && Boolean(result.data);
     }
 
-    await supabase.from("qr_logins").update({
-      status: "consumed",
-      consumed_at: new Date().toISOString(),
-    }).eq("id", row.id);
+    const unavailable = () => json({ error: "CHALLENGE_UNAVAILABLE", message: "Este QR ya terminó. Genera uno nuevo." }, 409);
+    const failed = () => json({ error: "SESSION_FAILED", message: "No pudimos abrir la sesión. Genera un QR nuevo." }, 400);
+    let verified: Awaited<ReturnType<typeof anon.auth.verifyOtp>>;
+    if (user.email && user.email_confirmed_at) {
+      if (!await consumeApproval()) return unavailable();
+      const link = await supabase.auth.admin.generateLink({ type: "magiclink", email: user.email });
+      const hash = link.data.properties?.hashed_token;
+      if (link.error || !hash || link.data.user?.id !== user.id) return failed();
+      verified = await anon.auth.verifyOtp({ type: "magiclink", token_hash: hash });
+    } else if (user.phone && user.phone_confirmed_at) {
+      const phone = "+" + user.phone.replace(/^\+/, "");
+      if (body.phone_code === undefined) {
+        const { error } = await anon.auth.signInWithOtp({ phone, options: { shouldCreateUser: false } });
+        if (error && error.code !== "over_sms_send_rate_limit") {
+          return json({ error: "SMS_FAILED", message: "No pudimos enviar el SMS. Espera un momento e inténtalo de nuevo." }, 400);
+        }
+        return json({ status: "PHONE_OTP_REQUIRED", phone_hint: phone.slice(-4) });
+      }
+      const code = String(body.phone_code);
+      if (!/^\d{6}$/.test(code)) return json({ error: "INVALID_CODE", message: "Ingresa los seis dígitos del SMS." }, 400);
+      verified = await anon.auth.verifyOtp({ type: "sms", phone, token: code });
+      if (verified.error || !verified.data.session) {
+        return json({ error: "INVALID_CODE", message: "Revisa el código SMS o solicita uno nuevo." }, 400);
+      }
+      if (verified.data.session.user.id === user.id && !await consumeApproval()) {
+        await anon.auth.signOut({ scope: "local" });
+        return unavailable();
+      }
+    } else {
+      return json({ error: "UNVERIFIED_ACCOUNT", message: "Verifica un correo o un celular en tu cuenta y escanea un QR nuevo." }, 400);
+    }
 
-    return json({
-      session: {
-        access_token: verified.data.session.access_token,
-        refresh_token: verified.data.session.refresh_token,
-      },
-    });
+    const session = verified.data.session;
+    if (verified.error || !session || session.user.id !== row.approved_by) {
+      if (session) await anon.auth.signOut({ scope: "local" });
+      return failed();
+    }
+    return json({ session: { access_token: session.access_token, refresh_token: session.refresh_token } });
   }
 
   return json({ error: "UNSUPPORTED" }, 400);

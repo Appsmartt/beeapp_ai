@@ -45,6 +45,7 @@ import {
 } from '../../../../../../src/components/embedded/EmbeddedNavContext';
 
 import type {
+  CommercialCategory,
   CommercialModality,
   CommercialOfferImage,
   CommercialOwnedOffer,
@@ -64,6 +65,7 @@ import {
   disableOwnedOffer,
   enableOwnedOffer,
   loadOwnedCommercialOffer,
+  loadPublicCommercialCategories,
   pauseOwnedOffer,
   publishOwnedOffer,
   restoreOwnedOffer,
@@ -110,6 +112,8 @@ type ImageActionConfirmation = {
 
 type OfferEditor = {
   basePriceAmount: string;
+  categoryId: string;
+  categoryItemId: string;
   description: string;
   discountedPriceAmount: string;
   discountPercent: string;
@@ -183,6 +187,8 @@ function createOfferEditor(
     basePriceAmount: originalBase === null || originalBase === undefined
       ? ''
       : String(originalBase),
+    categoryId: offer.category_id || '',
+    categoryItemId: offer.category_item_id || '',
     description: offer.description || '',
     discountedPriceAmount: hasActiveDiscount && offer.base_price_amount !== null
       ? String(offer.base_price_amount)
@@ -373,6 +379,7 @@ export default function BuddyServicesManageOfferScreen() {
     CommercialOwnedOffer | null
   >(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [allCategories, setAllCategories] = useState<CommercialCategory[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -421,13 +428,17 @@ export default function BuddyServicesManageOfferScreen() {
     setErrorMessage(null);
 
     try {
-      const offerResponse = await loadOwnedCommercialOffer(
-        businessId,
-        offerId,
-      );
+      const [offerResponse, categoriesResponse] = await Promise.all([
+        loadOwnedCommercialOffer(
+          businessId,
+          offerId,
+        ),
+        loadPublicCommercialCategories({ limit: 500 }).catch(() => ({ categories: [] })),
+      ]);
 
       const nextEditor = createOfferEditor(offerResponse.offer);
 
+      setAllCategories(categoriesResponse.categories ?? []);
       setOffer(offerResponse.offer);
       setEditor(nextEditor);
       void checkDeleteStatus(businessId, offerResponse.offer.id);
@@ -512,6 +523,22 @@ export default function BuddyServicesManageOfferScreen() {
 
     if (!title) {
       setErrorMessage('Escribe el nombre de la oferta.');
+      return;
+    }
+
+    const expectedType = offer.offer_kind === 'service' ? 'services' : 'products';
+    const matchingParents = allCategories.filter(
+      (cat) => !cat.parent_id && cat.offer_type === expectedType,
+    );
+    if (matchingParents.length > 0 && !editor.categoryId) {
+      setErrorMessage('Selecciona una categoría.');
+      return;
+    }
+    const matchingItems = allCategories.filter(
+      (cat) => cat.parent_id === editor.categoryId,
+    );
+    if (matchingItems.length > 0 && !editor.categoryItemId) {
+      setErrorMessage('Selecciona un ítem dentro de la categoría.');
       return;
     }
 
@@ -614,6 +641,8 @@ export default function BuddyServicesManageOfferScreen() {
         offer.id,
         {
           title,
+          category_id: editor.categoryId || null,
+          category_item_id: editor.categoryItemId || null,
           description: description || null,
           pricing_strategy: editor.pricingStrategy,
           base_price_amount: effectivePrice,
@@ -1362,6 +1391,120 @@ export default function BuddyServicesManageOfferScreen() {
                   }}
                   value={editor.title}
                 />
+
+                {(() => {
+                  const expectedType = offer.offer_kind === 'service' ? 'services' : 'products';
+                  const parentCats = allCategories.filter(
+                    (cat) => !cat.parent_id && cat.offer_type === expectedType,
+                  );
+                  const childItems = editor.categoryId
+                    ? allCategories.filter((cat) => cat.parent_id === editor.categoryId)
+                    : [];
+
+                  if (parentCats.length === 0) return null;
+
+                  return (
+                    <View style={{ marginTop: 15 }}>
+                      <Text
+                        style={{
+                          color: '#4E3B68',
+                          fontSize: 13,
+                          fontWeight: '800',
+                          marginBottom: 7,
+                        }}
+                      >
+                        Categoría *
+                      </Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {parentCats.map((cat) => {
+                          const isSelected = editor.categoryId === cat.id;
+                          return (
+                            <TouchableOpacity
+                              key={cat.id}
+                              activeOpacity={0.82}
+                              disabled={isSaving}
+                              onPress={() => {
+                                setEditor((current) => current
+                                  ? { ...current, categoryId: cat.id, categoryItemId: '' }
+                                  : current);
+                                setErrorMessage(null);
+                              }}
+                              style={{
+                                backgroundColor: isSelected ? '#7427D5' : '#F8F5FC',
+                                borderColor: isSelected ? '#7427D5' : '#DCCBEE',
+                                borderRadius: 99,
+                                borderWidth: 1,
+                                paddingHorizontal: 12,
+                                paddingVertical: 7,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: isSelected ? '#FFFFFF' : '#4E3B68',
+                                  fontSize: 12,
+                                  fontWeight: '700',
+                                }}
+                              >
+                                {cat.name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+
+                      {editor.categoryId && childItems.length > 0 ? (
+                        <View style={{ marginTop: 12 }}>
+                          <Text
+                            style={{
+                              color: '#4E3B68',
+                              fontSize: 13,
+                              fontWeight: '800',
+                              marginBottom: 7,
+                            }}
+                          >
+                            Ítem *
+                          </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                            {childItems.map((item) => {
+                              const isSelected = editor.categoryItemId === item.id;
+                              return (
+                                <TouchableOpacity
+                                  key={item.id}
+                                  activeOpacity={0.82}
+                                  disabled={isSaving}
+                                  onPress={() => {
+                                    setEditor((current) => current
+                                      ? { ...current, categoryItemId: item.id }
+                                      : current);
+                                    setErrorMessage(null);
+                                  }}
+                                  style={{
+                                    backgroundColor: isSelected ? '#6025D2' : '#FFFFFF',
+                                    borderColor: isSelected ? '#6025D2' : '#DCCBEE',
+                                    borderRadius: 99,
+                                    borderWidth: 1,
+                                    paddingHorizontal: 11,
+                                    paddingVertical: 7,
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      color: isSelected ? '#FFFFFF' : '#4E3B68',
+                                      fontSize: 12,
+                                      fontWeight: '700',
+                                    }}
+                                  >
+                                    {item.name}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })()}
 
                 <Text
                   style={{

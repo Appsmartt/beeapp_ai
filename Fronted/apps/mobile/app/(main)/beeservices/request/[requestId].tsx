@@ -1797,9 +1797,9 @@ El negocio confirmará el valor dentro de la solicitud.
 
 {(() => {
 const itemProposals = (
-displayedTimeline?.proposals.filter(
+(displayedTimeline?.proposals ?? []).filter(
 (proposal) => proposal.commerce_request_item_id === item.id,
-) || []
+)
 );
 const pendingProposal = itemProposals.find(
 (proposal) => proposal.status === 'pending',
@@ -2140,12 +2140,12 @@ Reintentar historial
 Historial
 </Text>
 
-{displayedTimeline.proposals.length > 0 ? (
+{(displayedTimeline.proposals ?? []).length > 0 ? (
 <View style={styles.timelineGroup}>
 <Text style={styles.timelineGroupTitle}>
 Propuestas
 </Text>
-{displayedTimeline.proposals.map((proposal) => (
+{(displayedTimeline.proposals ?? []).map((proposal) => (
 <View key={proposal.id} style={styles.timelineCard}>
 <Text style={styles.timelineTitle}>
 Propuesta #{proposal.version_number} · {proposalStatusLabel(
@@ -2246,12 +2246,12 @@ pendingAction !== null
 </View>
 ) : null}
 
-{displayedTimeline.events.length > 0 ? (
+{(displayedTimeline.events ?? []).length > 0 ? (
 <View style={styles.timelineGroup}>
 <Text style={styles.timelineGroupTitle}>
 Movimientos
 </Text>
-{displayedTimeline.events.map((event) => (
+{(displayedTimeline.events ?? []).map((event) => (
 <View key={event.id} style={styles.timelineCard}>
 <Text style={styles.timelineTitle}>
 {timelineEventLabel(event.event_type)}
@@ -2269,8 +2269,8 @@ Movimientos
 </View>
 ) : null}
 
-{displayedTimeline.proposals.length === 0
-&& displayedTimeline.events.length === 0 ? (
+{(displayedTimeline.proposals ?? []).length === 0
+&& (displayedTimeline.events ?? []).length === 0 ? (
 <Text style={styles.row}>
 Aún no hay movimientos registrados.
 </Text>

@@ -39,6 +39,7 @@ export type CommercialPaymentPolicy =
   | 'to_be_agreed';
 
 export type CommercialProfilePublicationStatus =
+  | 'draft'
   | 'published'
   | 'paused'
   | 'archived'
@@ -93,7 +94,7 @@ export interface SaveCommercialVerificationPayload {
   tax_id: string;
   business_address: string;
   review_note?: string | null;
-  declaration_accepted: true;
+  declaration_accepted: boolean;
   declaration_version: string;
 }
 
@@ -198,6 +199,9 @@ export interface CommercialPublicProfile {
   description: string;
   offer_type: CommercialOfferType;
   category: CommercialCategory | null;
+  category_ids?: string[];
+  category_item_ids?: string[];
+  category_item_names?: string[];
   custom_activity_text: string | null;
   country_code: string;
   city: string;
@@ -228,13 +232,15 @@ export interface CommercialOwnedProfile {
   owner_id: string;
   offer_type: CommercialOfferType;
   category_id: string | null;
-category_ids: string[];
-categories: Array<{
-commercial_profile_id: string;
-commercial_category_id: string;
-sort_order: number;
-category?: CommercialCategory | null;
-}>;
+  category_ids: string[];
+  category_item_ids?: string[];
+  category_item_names?: string[];
+  categories: Array<{
+    commercial_profile_id: string;
+    commercial_category_id: string;
+    sort_order: number;
+    category?: CommercialCategory | null;
+  }>;
   custom_activity_text: string | null;
   display_name: string;
   description: string;
@@ -305,6 +311,10 @@ export interface CommercialPublicOffer {
   commercial_profile_id: string;
   catalog_id: string;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_name?: string | null;
+  category_item_id?: string | null;
+  category_item_name?: string | null;
   title: string;
   description: string | null;
   pricing_strategy: CommercialPricingStrategy;
@@ -326,6 +336,10 @@ export interface CommercialOwnedOffer {
   commercial_profile_id: string;
   catalog_id: string;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_name?: string | null;
+  category_item_id?: string | null;
+  category_item_name?: string | null;
   title: string;
   description: string | null;
   pricing_strategy: CommercialPricingStrategy;
@@ -484,7 +498,8 @@ export interface GetOwnedCommercialOfferResponse {
 export interface CreateCommercialProfilePayload {
   offer_type: CommercialOfferType;
   category_ids?: string[];
-new_category_names?: string[];
+  category_item_ids?: string[];
+  new_category_names?: string[];
   custom_activity_text?: string | null;
   display_name: string;
   description: string;
@@ -508,6 +523,7 @@ new_category_names?: string[];
 export interface UpdateCommercialProfilePayload {
   offer_type?: CommercialOfferType;
   category_ids?: string[];
+  category_item_ids?: string[];
   custom_activity_text?: string | null;
   display_name?: string;
   description?: string;
@@ -608,6 +624,8 @@ export interface CommercialCatalogMutationResponse {
 export interface CreateCommercialOfferPayload {
   catalog_id?: string | null;
   offer_kind: CommercialOfferKind;
+  category_id?: string | null;
+  category_item_id?: string | null;
   title: string;
   description?: string | null;
   pricing_strategy?: CommercialPricingStrategy;
@@ -628,6 +646,8 @@ export interface CreateCommercialOfferPayload {
 
 export interface UpdateCommercialOfferPayload {
   catalog_id?: string;
+  category_id?: string | null;
+  category_item_id?: string | null;
   title?: string;
   description?: string | null;
   pricing_strategy?: CommercialPricingStrategy;

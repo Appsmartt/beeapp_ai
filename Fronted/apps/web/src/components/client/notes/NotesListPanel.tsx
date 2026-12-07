@@ -1,5 +1,6 @@
 'use client';
 
+import { requestText } from '@/components/AppDialogs';
 import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
@@ -109,8 +110,8 @@ function NoteActionsMenu({
     setShowFolders(false);
   };
 
-  const handleRename = () => {
-    const title = window.prompt(
+  const handleRename = async () => {
+    const title = await requestText(
       'Nuevo título de la nota:',
       note.title || '',
     );

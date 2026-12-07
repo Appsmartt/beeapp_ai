@@ -11,6 +11,7 @@ import type {
     PasswordResetVerifyPayload,
     PasswordResetVerifyResponse,
     ActivateWebSessionPayload,
+    ActivateWebSessionResult,
     CreateQrLoginChallengePayload,
     QrLoginChallengeResponse,
     QrLoginChallengeStatusResponse,
@@ -29,7 +30,8 @@ import type {
     UpdateProfilePayload,
     UpdateProfileResponse,
     RemoveProfileAvatarResponse,
-    SubmitProfileVerificationResponse,
+    SubmitProfileVerificationPayload,
+  SubmitProfileVerificationResponse,
     VerifyPhoneOtpMobileResponse,
     VerifyPhoneOtpPayload,
     WebSessionProfileResponse,
@@ -197,9 +199,22 @@ export async function removeProfileAvatar(
 
 export function submitProfileVerification(
     auth: AuthCredentials,
+    payload?: SubmitProfileVerificationPayload,
     ): Promise<SubmitProfileVerificationResponse> {
     return api.post<SubmitProfileVerificationResponse>(
         '/accounts/me/verification/submit/',
+        payload ?? {},
+        {
+        auth,
+        },
+    );
+}
+
+export function cancelProfileVerification(
+    auth: AuthCredentials,
+    ): Promise<SubmitProfileVerificationResponse> {
+    return api.post<SubmitProfileVerificationResponse>(
+        '/accounts/me/verification/cancel/',
         {},
         {
         auth,
@@ -312,8 +327,8 @@ export async function revokeEveryDeviceSession(
 
 export async function activateWebSession(
     payload: ActivateWebSessionPayload,
-    ): Promise<void> {
-    await api.post<void>(
+    ): Promise<ActivateWebSessionResult> {
+    return api.post<ActivateWebSessionResult>(
         '/accounts/web-session/activate/',
         payload,
         {

@@ -74,6 +74,10 @@ function publicationLabel(
     return 'Archivado';
   }
 
+  if (profile.publication_status === 'draft') {
+    return 'Borrador';
+  }
+
   return 'Suspendido';
 }
 

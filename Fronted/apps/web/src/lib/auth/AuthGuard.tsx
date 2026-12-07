@@ -3,6 +3,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
+import { RegistrationPhoneStep } from '@/components/client/PhoneSignInPanel';
 import { homePathForRole, isAdminRole } from './session';
 
 type AuthArea = 'client' | 'admin';
@@ -48,7 +49,7 @@ export default function AuthGuard({
 
   return (
     <div className="motion-fade-in flex min-h-0 flex-1 flex-col">
-      {children}
+      <RegistrationPhoneStep key={profile.id} userId={profile.id}>{children}</RegistrationPhoneStep>
     </div>
   );
 }

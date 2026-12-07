@@ -11,10 +11,9 @@ const checks = [
     glob: 'src',
   },
   {
-    label: 'alert() en componentes cliente',
-    pattern: 'alert\\(',
-    glob: 'src/components/client',
-    ignore: ['NoteEdit.tsx', 'IntegrationsPanel.tsx'],
+    label: 'Diálogos nativos del navegador',
+    pattern: '\\b(alert|confirm|prompt)\\s*\\(',
+    glob: 'src public',
   },
   {
     label: 'Textos de funcionalidad no disponible en web',

@@ -49,7 +49,17 @@ export default function SubscriptionHubScreen() {
         );
       }
 
-      setPlanName(subscription?.plan?.name || 'Free');
+      if (subscription?.subscriptionsByCategory?.enterprise?.plan) {
+        setPlanName(subscription.subscriptionsByCategory.enterprise.plan.name);
+      } else {
+        const personal = subscription?.subscriptionsByCategory?.personal?.plan?.name;
+        const commercial = subscription?.subscriptionsByCategory?.commercial?.plan?.name;
+        if (personal && commercial) {
+          setPlanName(`${personal} + ${commercial}`);
+        } else {
+          setPlanName(subscription?.plan?.name || 'Buddy Free');
+        }
+      }
     } catch {
       setVerificationStatus('no_solicitado');
       setPlanName('Free');
@@ -99,7 +109,7 @@ export default function SubscriptionHubScreen() {
             <View style={styles.optionCol}>
               <Text style={styles.optionTitle}>Mi plan</Text>
               <Text style={styles.optionDesc}>
-                Consulta tu plan, los beneficios de Buddy Plus y tu almacenamiento disponible.
+                Gestiona tus planes personales, comerciales y empresariales, y revisa tus cupos activos.
               </Text>
             </View>
             <ChevronRight size={18} color={colors.neutral.gray500} />

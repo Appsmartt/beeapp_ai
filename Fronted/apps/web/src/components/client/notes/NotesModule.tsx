@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
@@ -538,6 +539,11 @@ export default function NotesModule() {
   };
 
   const handlePermanentlyDelete = async (note: Note) => {
+    const confirmed = await confirmAction(
+      '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
+    );
+    if (!confirmed) return;
+
     try {
       await webNotesApi.permanentlyDeleteNote(note.id);
       setNotes((current) => current.filter((item) => item.id !== note.id));
@@ -837,15 +843,7 @@ export default function NotesModule() {
               }
               onMoveToTrash={(note) => void handleMoveToTrash(note)}
               onRestore={(note) => void handleRestore(note)}
-              onPermanentlyDelete={(note) => {
-                if (
-                  window.confirm(
-                    '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
-                  )
-                ) {
-                  void handlePermanentlyDelete(note);
-                }
-              }}
+              onPermanentlyDelete={(note) => void handlePermanentlyDelete(note)}
             />
           )}
         </div>
@@ -869,15 +867,7 @@ export default function NotesModule() {
             onSave={handleSaveNote}
             onMoveToTrash={(note) => void handleMoveToTrash(note)}
             onRestore={(note) => void handleRestore(note)}
-            onPermanentlyDelete={(note) => {
-              if (
-                window.confirm(
-                  '¿Eliminar esta nota permanentemente? Esta acción no se puede deshacer.',
-                )
-              ) {
-                void handlePermanentlyDelete(note);
-              }
-            }}
+            onPermanentlyDelete={(note) => void handlePermanentlyDelete(note)}
             onShare={activeView === 'shared' ? undefined : (note) => setShareModalNote(note)}
           />
         ) : (

@@ -205,12 +205,14 @@ export function setAdminUserStatus(input: {
   status?: string | null;
   visibility?: string | null;
   verification?: string | null;
+  reason?: string | null;
 }) {
   return callAdmin<Record<string, unknown>>('admin_set_user_status', {
     p_user_id: input.userId,
     p_status: input.status ?? null,
     p_visibility: input.visibility ?? null,
     p_verification: input.verification ?? null,
+    p_reason: input.reason ?? null,
   });
 }
 
@@ -254,8 +256,10 @@ export function updateAdminPlan(input: {
   features: Record<string, boolean>;
   highlights: string[];
   entitlements?: object;
+  purchasable?: boolean;
+  isActive?: boolean;
 }) {
-  return callAdmin<Record<string, unknown>>('admin_update_plan', {
+  return callAdmin<Record<string, unknown>>('admin_save_plan', {
     p_plan_id: input.planId,
     p_name: input.name,
     p_description: input.description,
@@ -267,6 +271,8 @@ export function updateAdminPlan(input: {
     p_features: input.features,
     p_highlights: input.highlights,
     p_entitlements: input.entitlements ?? null,
+    p_purchasable: typeof input.purchasable === 'boolean' ? input.purchasable : null,
+    p_is_active: typeof input.isActive === 'boolean' ? input.isActive : null,
   });
 }
 
@@ -446,16 +452,100 @@ export function listAdminBusinessVerifications(status = '') {
   ).then((rows) => asArray(rows).map(asVerificationRequest));
 }
 
-export function reviewAdminBusinessVerification(input: {
+export async function reviewAdminBusinessVerification(input: {
   businessId: string;
   decision: AdminBusinessVerificationDecision;
   reason?: string | null;
 }) {
-  return callAdmin<Record<string, unknown>>('admin_review_business_verification', {
+  const result = await callAdmin<Record<string, unknown>>('admin_review_business_verification', {
     p_business_id: input.businessId,
     p_decision: input.decision,
     p_reason: input.reason ?? null,
   });
+
+  try {
+    await getSupabase().functions.invoke('push-dispatch', { body: {} });
+  } catch {
+    // La notificación queda pendiente para el cron de push-dispatch.
+  }
+
+  return result;
+}
+
+export type AdminProfileVerificationDecision = 'approve' | 'reject' | 'revoke';
+
+export type AdminProfileVerificationDocument = {
+  file_id: string;
+  name: string;
+  mime_type: string | null;
+  doc_type: string | null;
+  bucket: string | null;
+  path: string | null;
+};
+
+export type AdminProfileVerificationRequest = {
+  user_id: string;
+  full_name: string;
+  email: string;
+  phone_number: string | null;
+  occupation: string | null;
+  verification_status: string;
+  note: string | null;
+  review_reason: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  documents: AdminProfileVerificationDocument[];
+};
+
+export function listAdminProfileVerifications(status = '') {
+  return callAdmin<Array<Record<string, unknown>>>(
+    'admin_list_profile_verifications',
+    { p_status: status },
+  ).then((rows) =>
+    asArray(rows).map((row) => ({
+      user_id: String(row.user_id || ''),
+      full_name: String(row.full_name || 'Usuario'),
+      email: String(row.email || ''),
+      phone_number: textOrNull(row.phone_number),
+      occupation: textOrNull(row.occupation),
+      verification_status: String(row.verification_status || 'no_solicitado'),
+      note: textOrNull(row.note),
+      review_reason: textOrNull(row.review_reason),
+      submitted_at: textOrNull(row.submitted_at),
+      reviewed_at: textOrNull(row.reviewed_at),
+      documents: (Array.isArray(row.documents) ? row.documents : []).map((rawDoc) => {
+        const doc = (rawDoc && typeof rawDoc === 'object' ? rawDoc : {}) as Record<string, unknown>;
+        return {
+          file_id: String(doc.file_id || ''),
+          name: String(doc.name || 'Documento'),
+          mime_type: textOrNull(doc.mime_type),
+          doc_type: textOrNull(doc.doc_type),
+          bucket: textOrNull(doc.bucket),
+          path: textOrNull(doc.path),
+        };
+      }),
+    })),
+  );
+}
+
+export async function reviewAdminProfileVerification(input: {
+  userId: string;
+  decision: AdminProfileVerificationDecision;
+  reason?: string | null;
+}) {
+  const result = await callAdmin<Record<string, unknown>>('admin_review_profile_verification', {
+    p_user_id: input.userId,
+    p_decision: input.decision,
+    p_reason: input.reason ?? null,
+  });
+
+  try {
+    await getSupabase().functions.invoke('push-dispatch', { body: {} });
+  } catch {
+    // La notificación queda pendiente para el cron de push-dispatch.
+  }
+
+  return result;
 }
 
 export async function getAdminVerificationDocumentUrl(
@@ -622,28 +712,33 @@ export function setAdminOfferPromotion(offerId: string, status: string) {
 
 export type AdminCategory = {
   id: string;
+  parentId: string | null;
   name: string;
   slug: string;
   offerType: string;
   isActive: boolean;
   sortOrder: number;
+  usageCount: number;
 };
 
 export function listAdminCategories() {
   return callAdmin<AdminCategory[]>('admin_list_categories').then((rows) =>
     asArray(rows).map((row) => ({
       id: String(row.id || ''),
+      parentId: row.parentId ? String(row.parentId) : null,
       name: String(row.name || ''),
       slug: String(row.slug || ''),
-      offerType: String(row.offerType || 'mixed'),
+      offerType: String(row.offerType || 'products'),
       isActive: Boolean(row.isActive),
       sortOrder: asNumber(row.sortOrder),
+      usageCount: asNumber(row.usageCount),
     })),
   );
 }
 
 export function saveAdminCategory(input: {
   id?: string | null;
+  parentId?: string | null;
   name: string;
   offerType: string;
   sortOrder: number;
@@ -655,6 +750,13 @@ export function saveAdminCategory(input: {
     p_offer_type: input.offerType,
     p_sort_order: input.sortOrder,
     p_active: input.active,
+    p_parent_id: input.parentId ?? null,
+  });
+}
+
+export function deleteAdminCategory(id: string) {
+  return callAdmin<{ deleted: boolean; id: string }>('admin_delete_category', {
+    p_id: id,
   });
 }
 
@@ -678,17 +780,68 @@ export function hideAdminStatus(statusId: string) {
   return callAdmin('admin_hide_status', { p_status_id: statusId });
 }
 
-export function setAdminBusinessPublication(businessId: string, status: string) {
+export type AdminBusinessControlItem = {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+  displayName: string;
+  offerType: string;
+  city: string;
+  publicationStatus: string;
+  verificationStatus: string;
+  isPublic: boolean;
+  isAvailable: boolean;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+  offersCount: number;
+  updatedAt: string;
+};
+
+export type AdminOfferControlItem = {
+  id: string;
+  businessId: string;
+  businessName: string;
+  ownerName: string;
+  ownerEmail: string;
+  offerKind: string;
+  title: string;
+  basePriceAmount: number | null;
+  currencyCode: string;
+  status: string;
+  isAvailable: boolean;
+  suspensionReason: string | null;
+  updatedAt: string;
+};
+
+export function listAdminBusinessesControl(params?: { search?: string; status?: string }) {
+  return callAdmin<AdminBusinessControlItem[]>('admin_list_businesses_control', {
+    p_search: params?.search ?? '',
+    p_status: params?.status ?? '',
+  }).then(asArray);
+}
+
+export function listAdminOffersControl(params: { kind: 'product' | 'service' | ''; search?: string; status?: string }) {
+  return callAdmin<AdminOfferControlItem[]>('admin_list_offers_control', {
+    p_kind: params.kind,
+    p_search: params.search ?? '',
+    p_status: params.status ?? '',
+  }).then(asArray);
+}
+
+export function setAdminBusinessPublication(businessId: string, status: string, reason?: string | null) {
   return callAdmin('admin_set_business_publication', {
     p_business_id: businessId,
     p_status: status,
+    p_reason: reason ?? null,
   });
 }
 
-export function setAdminOfferVisibility(offerId: string, status: string) {
+export function setAdminOfferVisibility(offerId: string, status: string, reason?: string | null) {
   return callAdmin('admin_set_offer_visibility', {
     p_offer_id: offerId,
     p_status: status,
+    p_reason: reason ?? null,
   });
 }
 

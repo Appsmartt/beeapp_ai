@@ -227,37 +227,40 @@ export default function ContactsPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onStartCall) {
-                        onStartCall(contact.name, false);
-                      } else {
-                        onSelectContact(contact);
-                      }
-                    }}
-                    className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
-                    aria-label={`Llamar a ${contact.name}`}
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onStartChat) {
-                        onStartChat(contact.name);
-                      } else {
-                        onSelectContact(contact);
-                      }
-                    }}
-                    className="w-8 h-8 rounded-full bg-brand-primary/10 text-brand-primary flex items-center justify-center hover:bg-brand-primary/20"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {contact.linkedUserId ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onStartCall) {
+                          onStartCall(contact.name, false);
+                        } else {
+                          onSelectContact(contact);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-full bg-neutral-100 text-brand-primary flex items-center justify-center hover:bg-brand-primary/10"
+                      aria-label={`Llamar a ${contact.name}`}
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onStartChat) {
+                          onStartChat(contact.name);
+                        } else {
+                          onSelectContact(contact);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-full bg-brand-primary/10 text-brand-primary flex items-center justify-center hover:bg-brand-primary/20"
+                      aria-label={`Chatear con ${contact.name}`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             );
           })

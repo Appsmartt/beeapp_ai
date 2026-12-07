@@ -21,7 +21,9 @@ const RECIPIENT_SHORT_LABELS: Record<NotificationCampaign['modoDestinatario'], s
 };
 
 function formatDateTime(iso: string): string {
+  if (!iso) return '—';
   const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
   return `${formatDate(iso)}, ${date.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`;
 }
 

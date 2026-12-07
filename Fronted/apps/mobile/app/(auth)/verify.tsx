@@ -5,14 +5,13 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import {
@@ -31,7 +30,6 @@ import {
   saveAuthSession,
 } from '../../src/services/authSession';
 import {
-  isPushNotificationsConfigured,
   registerCurrentDeviceForPushNotifications,
 } from '../../src/services/pushNotifications';
 
@@ -231,20 +229,7 @@ export default function VerifyScreen() {
         deviceSessionId: response.device_session_id,
       });
 
-      setMessage(
-        'Configurando notificaciones del dispositivo…',
-      );
-
-      const pushToken = (
-        await registerCurrentDeviceForPushNotifications()
-      );
-
-      if (!pushToken && isPushNotificationsConfigured()) {
-        setMessage(
-          'Verificación correcta. No pudimos activar las notificaciones; '
-          + 'revisa los permisos en Ajustes e intenta de nuevo más tarde.',
-        );
-      }
+      void registerCurrentDeviceForPushNotifications();
 
       router.replace('/');
     } catch (requestError) {
@@ -318,141 +303,143 @@ export default function VerifyScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.container}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <View style={styles.innerContainer}>
-            <View style={styles.contentContainer}>
-              <View style={styles.logoContainer}>
-                <BuddyLogo
-                  size={80}
-                  showText={false}
-                  autoStopAfter={2500}
-                />
-              </View>
+        <ScrollView
+          contentContainerStyle={styles.innerContainer}
+          keyboardShouldPersistTaps='handled'
+          keyboardDismissMode='on-drag'
+        >
+          <View style={styles.contentContainer}>
+            <View style={styles.logoContainer}>
+              <BuddyLogo
+                size={80}
+                showText={false}
+                autoStopAfter={2500}
+              />
+            </View>
 
-              <Text style={styles.title}>
-                Verifica tu código
+            <Text style={styles.title}>
+              Verifica tu código
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Si el número está registrado, enviamos un código de
+              verificación de 6 dígitos al número{' '}
+              <Text style={styles.phoneHighlight}>
+                {formattedPhone}
+              </Text>
+              .
+            </Text>
+
+            <View style={styles.inputCard}>
+              <Text style={styles.inputLabel}>
+                Código de seguridad
               </Text>
 
-              <Text style={styles.subtitle}>
-                Si el número está registrado, enviamos un código de
-                verificación de 6 dígitos al número{' '}
-                <Text style={styles.phoneHighlight}>
-                  {formattedPhone}
-                </Text>
-                .
-              </Text>
-
-              <View style={styles.inputCard}>
-                <Text style={styles.inputLabel}>
-                  Código de seguridad
-                </Text>
-
-                <View style={styles.codeContainer}>
-                  {code.map((digit, index) => (
-                    <TextInput
-                      key={index}
-                      ref={(input) => {
-                        if (input) {
-                          inputs.current[index] = input;
-                        }
-                      }}
-                      style={[
-                        styles.codeInput,
-                        focusedIndex === index &&
-                          styles.codeInputFocused,
-                        digit !== '' &&
-                          styles.codeInputFilled,
-                      ]}
-                      placeholder="0"
-                      placeholderTextColor={colors.neutral.gray400}
-                      keyboardType="number-pad"
-                      textContentType="oneTimeCode"
-                      autoComplete="one-time-code"
-                      maxLength={index === 0 ? OTP_LENGTH : 1}
-                      value={digit}
-                      editable={!isVerifying}
-                      onChangeText={(value) =>
-                        handleChangeText(value, index)
+              <View style={styles.codeContainer}>
+                {code.map((digit, index) => (
+                  <TextInput
+                    key={index}
+                    ref={(input) => {
+                      if (input) {
+                        inputs.current[index] = input;
                       }
-                      onKeyPress={(event) =>
-                        handleKeyPress(event, index)
-                      }
-                      onFocus={() => setFocusedIndex(index)}
-                      onBlur={() => setFocusedIndex(null)}
-                      selectTextOnFocus
-                    />
-                  ))}
-                </View>
-
-                {error ? (
-                  <Text style={styles.errorText}>{error}</Text>
-                ) : null}
-
-                {message ? (
-                  <Text style={styles.messageText}>
-                    {message}
-                  </Text>
-                ) : null}
+                    }}
+                    style={[
+                      styles.codeInput,
+                      focusedIndex === index &&
+                        styles.codeInputFocused,
+                      digit !== '' &&
+                        styles.codeInputFilled,
+                    ]}
+                    placeholder="0"
+                    placeholderTextColor={colors.neutral.gray400}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    autoComplete="one-time-code"
+                    maxLength={index === 0 ? OTP_LENGTH : 1}
+                    value={digit}
+                    editable={!isVerifying}
+                    onChangeText={(value) =>
+                      handleChangeText(value, index)
+                    }
+                    onKeyPress={(event) =>
+                      handleKeyPress(event, index)
+                    }
+                    onFocus={() => setFocusedIndex(index)}
+                    onBlur={() => setFocusedIndex(null)}
+                    selectTextOnFocus
+                  />
+                ))}
               </View>
 
+              {error ? (
+                <Text style={styles.errorText}>{error}</Text>
+              ) : null}
+
+              {message ? (
+                <Text style={styles.messageText}>
+                  {message}
+                </Text>
+              ) : null}
+            </View>
+
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                isVerifying && styles.primaryButtonDisabled,
+              ]}
+              activeOpacity={0.8}
+              disabled={isVerifying}
+              onPress={handleVerify}
+            >
+              {isVerifying ? (
+                <ActivityIndicator color={colors.neutral.white} />
+              ) : (
+                <Text style={styles.primaryButtonText}>
+                  Verificar e iniciar sesión
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.resendRow}>
               <TouchableOpacity
-                style={[
-                  styles.primaryButton,
-                  isVerifying && styles.primaryButtonDisabled,
-                ]}
-                activeOpacity={0.8}
-                disabled={isVerifying}
-                onPress={handleVerify}
+                disabled={timer > 0 || isResending}
+                onPress={handleResend}
+                activeOpacity={0.7}
               >
-                {isVerifying ? (
-                  <ActivityIndicator color={colors.neutral.white} />
+                {isResending ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={colors.brand.primary}
+                  />
                 ) : (
-                  <Text style={styles.primaryButtonText}>
-                    Verificar e iniciar sesión
+                  <Text
+                    style={[
+                      styles.resendLink,
+                      timer > 0 &&
+                        styles.resendLinkDisabled,
+                    ]}
+                  >
+                    {timer > 0
+                      ? `Reenviar código en ${timer}s`
+                      : 'Reenviar código'}
                   </Text>
                 )}
               </TouchableOpacity>
-
-              <View style={styles.resendRow}>
-                <TouchableOpacity
-                  disabled={timer > 0 || isResending}
-                  onPress={handleResend}
-                  activeOpacity={0.7}
-                >
-                  {isResending ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={colors.brand.primary}
-                    />
-                  ) : (
-                    <Text
-                      style={[
-                        styles.resendLink,
-                        timer > 0 &&
-                          styles.resendLinkDisabled,
-                      ]}
-                    >
-                      {timer > 0
-                        ? `Reenviar código en ${timer}s`
-                        : 'Reenviar código'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.footer}>
-              <TouchableOpacity
-                onPress={() => router.back()}
-                disabled={isVerifying || isResending}
-              >
-                <Text style={styles.footerLink}>
-                  Volver e intentar con otro número
-                </Text>
-              </TouchableOpacity>
             </View>
           </View>
-        </TouchableWithoutFeedback>
+
+          <View style={styles.footer}>
+            <TouchableOpacity
+              onPress={() => router.back()}
+              disabled={isVerifying || isResending}
+            >
+              <Text style={styles.footerLink}>
+                Volver e intentar con otro número
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </ScreenSafeArea>
   );
@@ -467,13 +454,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   innerContainer: {
-    flex: 1,
-    justifyContent: 'space-between',
+    flexGrow: 1,
     paddingHorizontal: 24,
     paddingVertical: 16,
   },
   contentContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     marginVertical: 16,
   },
@@ -594,6 +580,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     minHeight: 24,
+    paddingVertical: 4,
   },
   resendLink: {
     color: colors.brand.primary,
@@ -607,6 +594,7 @@ const styles = StyleSheet.create({
   footer: {
     alignItems: 'center',
     paddingBottom: 12,
+    paddingTop: 8,
   },
   footerLink: {
     color: colors.neutral.gray600,

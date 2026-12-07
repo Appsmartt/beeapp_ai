@@ -167,7 +167,8 @@ export default function BuddyServicesMyBusinessesScreen() {
 
     const isArchived = selectedProfile.publication_status === "archived";
     const isPaused = selectedProfile.publication_status === "paused";
-    const isDeactivation = !isArchived && !isPaused;
+    const isDraft = selectedProfile.publication_status === "draft";
+    const isDeactivation = !isArchived && !isPaused && !isDraft;
     const normalizedReason = archiveReason.trim();
 
     if (isDeactivation && !normalizedReason) {
@@ -188,7 +189,7 @@ export default function BuddyServicesMyBusinessesScreen() {
           ? {
               publication_status: "paused",
             }
-          : isPaused
+          : isPaused || isDraft
             ? {
                 publication_status: "published",
               }
@@ -206,13 +207,13 @@ export default function BuddyServicesMyBusinessesScreen() {
       appAlert(
         isArchived
           ? "Negocio restaurado"
-          : isPaused
+          : isPaused || isDraft
             ? "Negocio activado"
             : "Negocio desactivado",
         isArchived
           ? "Tu negocio fue restaurado como pausado. " +
               "Publícalo cuando esté listo para clientes."
-          : isPaused
+          : isPaused || isDraft
             ? "Tu negocio ya está publicado y disponible " + "para clientes."
             : "Tu negocio fue desactivado y dejó de estar " +
               "disponible para clientes.",
@@ -237,8 +238,9 @@ export default function BuddyServicesMyBusinessesScreen() {
 
   const selectedIsArchived = selectedProfile?.publication_status === "archived";
   const selectedIsPaused = selectedProfile?.publication_status === "paused";
+  const selectedIsDraft = selectedProfile?.publication_status === "draft";
   const selectedIsDeactivation = Boolean(
-    selectedProfile && !selectedIsArchived && !selectedIsPaused,
+    selectedProfile && !selectedIsArchived && !selectedIsPaused && !selectedIsDraft,
   );
 
   const renderCreateBusinessCard = (
@@ -487,7 +489,7 @@ export default function BuddyServicesMyBusinessesScreen() {
                   width: 44,
                 }}
               >
-                {selectedIsArchived || selectedIsPaused ? (
+                {selectedIsArchived || selectedIsPaused || selectedIsDraft ? (
                   <Play color="#177245" size={22} />
                 ) : (
                   <Power color="#B42318" size={22} />
@@ -522,7 +524,7 @@ export default function BuddyServicesMyBusinessesScreen() {
             >
               {selectedIsArchived
                 ? "¿Restaurar este negocio?"
-                : selectedIsPaused
+                : selectedIsPaused || selectedIsDraft
                   ? "¿Activar este negocio?"
                   : "¿Desactivar este negocio?"}
             </Text>
@@ -539,7 +541,7 @@ export default function BuddyServicesMyBusinessesScreen() {
                 ? `${selectedProfile?.display_name || "Este negocio"} ` +
                   "se restaurará como pausado. No será visible " +
                   "para clientes hasta que lo publiques."
-                : selectedIsPaused
+                : selectedIsPaused || selectedIsDraft
                   ? `${selectedProfile?.display_name || "Este negocio"} ` +
                     "volverá a estar publicado y disponible " +
                     "para clientes."
@@ -650,7 +652,7 @@ export default function BuddyServicesMyBusinessesScreen() {
                 accessibilityLabel={
                   selectedIsArchived
                     ? "Confirmar restauración del negocio"
-                    : selectedIsPaused
+                    : selectedIsPaused || selectedIsDraft
                       ? "Confirmar activación del negocio"
                       : "Confirmar desactivación del negocio"
                 }
@@ -662,7 +664,7 @@ export default function BuddyServicesMyBusinessesScreen() {
                 style={{
                   alignItems: "center",
                   backgroundColor:
-                    selectedIsArchived || selectedIsPaused
+                    selectedIsArchived || selectedIsPaused || selectedIsDraft
                       ? "#177245"
                       : "#B42318",
                   borderRadius: 13,
@@ -689,7 +691,7 @@ export default function BuddyServicesMyBusinessesScreen() {
                     ? "Actualizando…"
                     : selectedIsArchived
                       ? "Sí, restaurar"
-                      : selectedIsPaused
+                      : selectedIsPaused || selectedIsDraft
                         ? "Sí, activar"
                         : "Sí, desactivar"}
                 </Text>

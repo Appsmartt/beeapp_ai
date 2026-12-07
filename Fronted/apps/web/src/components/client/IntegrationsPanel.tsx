@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   useMemo,
   useState,
@@ -192,7 +193,7 @@ export function IntegrationsPanel() {
   const handleDisconnect = async (
     item: IntegrationConnectionPresentation,
   ) => {
-    const shouldDisconnect = window.confirm(
+    const shouldDisconnect = await confirmAction(
       `¿Desconectar ${item.providerName}?\n\n`
       + `Se eliminará la autorización de ${item.accountLabel} `
       + 'guardada en Buddy. Podrás vincularla nuevamente '
@@ -224,7 +225,7 @@ export function IntegrationsPanel() {
   const handleDeleteRecord = async (
     item: IntegrationConnectionPresentation,
   ) => {
-    const shouldDelete = window.confirm(
+    const shouldDelete = await confirmAction(
       '¿Eliminar cuenta de la lista?\n\n'
       + `${item.accountLabel} dejará de aparecer en Buddy. `
       + 'La cuenta ya está desconectada y sus credenciales '

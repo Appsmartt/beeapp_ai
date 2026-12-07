@@ -39,7 +39,6 @@ import {
 } from '../../../src/services/locationPermissionAppLockGuard';
 import { colors } from '@beeapp/design-system';
 import {
-  getActiveConversationCall,
   getChatContactProfile,
   getChatMessageAttachmentAccess,
   getChatMessage,
@@ -58,6 +57,10 @@ import type { ConversationAiAutoReplyState } from '@beeapp/shared-types';
 
 import ScreenSafeArea from '../../../src/components/layout/ScreenSafeArea';
 import { getLatestIncomingChatMessage } from '../../../src/services/chatMessageReceipts';
+import {
+  checkCallPermissions,
+  showCallPermissionSettings,
+} from '../../../src/services/callPermissions';
 import {
   readCachedProtectedChatIds,
   writeCachedProtectedChatIds,
@@ -2064,23 +2067,11 @@ function ConversationContent({
         );
       }
 
-      const activeCall = await getActiveConversationCall(
-        auth,
-        chatId,
-        activeIdentityId,
-      );
-
-      if (
-        activeCall?.call
-        && (
-          activeCall.call.status === 'ringing'
-          || activeCall.call.status === 'active'
-        )
-      ) {
-        throw new Error(
-          'Ya existe una llamada en curso en esta conversación. '
-          + 'Espera a que termine o contesta la llamada entrante.',
-        );
+      try {
+        await checkCallPermissions(video, true);
+      } catch (error) {
+        showCallPermissionSettings(error instanceof Error ? error.message : 'Revisa los permisos de llamadas.');
+        return;
       }
 
       const response = await startCall(
@@ -2101,6 +2092,8 @@ function ConversationContent({
           conversationId: chatId,
           actorIdentityId: activeIdentityId,
           callType: response.call.call_type,
+          name: chatName || response.display_name || '',
+          avatarUrl: headerAvatarUrl || '',
           ...(isCommercialContext
             ? {
                 context: 'commercial',

@@ -5,7 +5,9 @@ import { PhoneOff, Mic, MicOff, Volume2, VolumeX, Video, VideoOff, CheckCircle2,
 import {
   cancelCallJoinAttempt,
   confirmCallJoined,
+  getCallDetail,
   leaveCall,
+  markCallMissed,
   refreshCallToken,
   type AgoraCallCredentials,
 } from '@beeapp/api-client';
@@ -15,12 +17,15 @@ import {
   switchAgoraCamera,
   type AgoraCallSession,
 } from '@/lib/client/agoraSession';
+import { resolveProfileAvatarUrl } from '@/lib/client/profileAvatarService';
 import { getWebAuth } from '@/lib/client/liveData';
 
 interface CallOverlayProps {
   contactName: string;
+  contactAvatarUrl?: string | null;
   isVideo?: boolean;
   isVerified?: boolean;
+  isCaller?: boolean;
   agora: AgoraCallCredentials | null;
   callId?: string;
   actorIdentityId?: string;
@@ -29,8 +34,10 @@ interface CallOverlayProps {
 
 export default function CallOverlay({
   contactName,
+  contactAvatarUrl,
   isVideo = false,
   isVerified = false,
+  isCaller = false,
   agora,
   callId,
   actorIdentityId,
@@ -41,29 +48,79 @@ export default function CallOverlay({
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [connectError, setConnectError] = useState('');
+  const [mediaWarning, setMediaWarning] = useState('');
   const [connected, setConnected] = useState(false);
+  const [remoteConnected, setRemoteConnected] = useState(false);
+  const [resolvedName, setResolvedName] = useState(contactName);
+  const [resolvedAvatarUrl, setResolvedAvatarUrl] = useState<string | null>(contactAvatarUrl || null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const sessionRef = useRef<AgoraCallSession | null>(null);
   const localVideoRef = useRef<HTMLDivElement>(null);
   const remoteVideoRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const hangUpRef = useRef(onHangUp);
+  const closedRef = useRef(false);
+  const avatarFetchedRef = useRef(false);
   hangUpRef.current = onHangUp;
 
+  const displayName = resolvedName || contactName || 'Buddy AI';
+
   useEffect(() => {
-    if (!agora) return;
+    if (contactName) setResolvedName(contactName);
+  }, [contactName]);
+
+  useEffect(() => {
+    if (contactAvatarUrl) {
+      setAvatarFailed(false);
+      setResolvedAvatarUrl(contactAvatarUrl);
+    }
+  }, [contactAvatarUrl]);
+
+  const agoraAppId = agora?.app_id ?? '';
+  const agoraChannel = agora?.channel_name ?? '';
+  const agoraToken = agora?.token ?? '';
+  const agoraUid = agora?.uid;
+  const agoraExpiresAt = agora?.expires_at ?? 3600;
+
+  useEffect(() => {
+    if (!agoraAppId || !agoraChannel || !agoraToken || agoraUid == null) return;
     let active = true;
-    void joinAgoraCall(agora, isVideo, {
+    setConnectError('');
+    setMediaWarning('');
+    const credentials: AgoraCallCredentials = {
+      app_id: agoraAppId,
+      channel_name: agoraChannel,
+      token: agoraToken,
+      uid: agoraUid,
+      expires_at: agoraExpiresAt,
+    };
+
+    void joinAgoraCall(credentials, isVideo, {
       localVideo: localVideoRef.current,
       remoteVideo: remoteVideoRef.current,
-      onRemoteLeft: () => {
+      isCancelled: () => !active,
+      onMediaWarning: (warning) => {
         if (!active) return;
+        setMediaWarning(warning);
+        if (warning.toLowerCase().includes('cámara')) {
+          setIsVideoOff(true);
+        }
+      },
+      onRemoteJoined: () => {
+        if (!active) return;
+        setRemoteConnected(true);
+      },
+      onRemoteLeft: () => {
+        if (!active || closedRef.current) return;
+        closedRef.current = true;
         void leaveAgoraCall(sessionRef.current);
         sessionRef.current = null;
         hangUpRef.current();
       },
     })
       .then((session) => {
+        if (!session) return;
         if (!active) {
           void leaveAgoraCall(session);
           return;
@@ -77,6 +134,7 @@ export default function CallOverlay({
         }
       })
       .catch((error: unknown) => {
+        if (!active) return;
         const message = error instanceof Error ? error.message : 'No fue posible conectar la llamada.';
         setConnectError(message);
         if (callId && actorIdentityId) {
@@ -93,10 +151,13 @@ export default function CallOverlay({
 
     return () => {
       active = false;
-      void leaveAgoraCall(sessionRef.current);
+      const toLeave = sessionRef.current;
       sessionRef.current = null;
+      if (toLeave) {
+        void leaveAgoraCall(toLeave);
+      }
     };
-  }, [agora, isVideo, callId, actorIdentityId]);
+  }, [agoraAppId, agoraChannel, agoraToken, agoraUid, agoraExpiresAt, isVideo, callId, actorIdentityId]);
 
   useEffect(() => {
     if (!connected || !callId || !actorIdentityId) return;
@@ -114,14 +175,86 @@ export default function CallOverlay({
   }, [connected, callId, actorIdentityId]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || !remoteConnected) return;
     timerRef.current = setInterval(() => {
       setSeconds((prev) => prev + 1);
     }, 1000);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [connected]);
+  }, [connected, remoteConnected]);
+
+  useEffect(() => {
+    if (!callId || !actorIdentityId) return;
+    let cancelled = false;
+    const terminalStatuses = new Set(['ended', 'cancelled', 'declined', 'missed', 'busy']);
+
+    const pollCallStatus = async () => {
+      if (cancelled || closedRef.current) return;
+      try {
+        const auth = await getWebAuth();
+        const detail = await getCallDetail(auth, callId, actorIdentityId);
+        if (cancelled || closedRef.current) return;
+
+        const remoteName = String(detail.display_name || detail.caller_name || '').trim();
+        if (remoteName) {
+          setResolvedName((curr) => (
+            !curr || curr === 'Contacto' || curr === 'Llamada entrante'
+              ? remoteName
+              : curr
+          ));
+        }
+        const avatarFileId = detail.avatar_file_id || detail.caller_avatar_file_id;
+        if (!resolvedAvatarUrl && avatarFileId && !avatarFetchedRef.current) {
+          avatarFetchedRef.current = true;
+          void resolveProfileAvatarUrl({ avatar_url: null, avatar_file_id: avatarFileId }, auth)
+            .then((url) => {
+              if (!cancelled && url) {
+                setAvatarFailed(false);
+                setResolvedAvatarUrl(url);
+              }
+            })
+            .catch(() => {
+              avatarFetchedRef.current = false;
+            });
+        }
+
+        const status = String(detail.call?.status || '').trim().toLowerCase();
+        if (terminalStatuses.has(status)) {
+          closedRef.current = true;
+          void leaveAgoraCall(sessionRef.current);
+          sessionRef.current = null;
+          hangUpRef.current();
+        }
+      } catch {
+        // Ignore transient network errors during status reconciliation.
+      }
+    };
+
+    void pollCallStatus();
+    const interval = window.setInterval(() => {
+      void pollCallStatus();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [callId, actorIdentityId, resolvedAvatarUrl]);
+
+  useEffect(() => {
+    if (!isCaller || !connected || remoteConnected || !callId || !actorIdentityId) return;
+    const timeoutId = window.setTimeout(() => {
+      if (closedRef.current) return;
+      closedRef.current = true;
+      void leaveAgoraCall(sessionRef.current);
+      sessionRef.current = null;
+      void getWebAuth()
+        .then((auth) => markCallMissed(auth, callId, { actor_identity_id: actorIdentityId }))
+        .catch(() => undefined);
+      hangUpRef.current();
+    }, 50_000);
+    return () => window.clearTimeout(timeoutId);
+  }, [isCaller, connected, remoteConnected, callId, actorIdentityId]);
 
   useEffect(() => {
     const track = sessionRef.current?.localAudioTrack;
@@ -142,6 +275,8 @@ export default function CallOverlay({
   };
 
   const handleHangUp = () => {
+    if (closedRef.current) return;
+    closedRef.current = true;
     void leaveAgoraCall(sessionRef.current);
     sessionRef.current = null;
     if (callId && actorIdentityId) {
@@ -164,13 +299,15 @@ export default function CallOverlay({
             ? 'Error de conexión'
             : !connected
               ? 'Conectando...'
-              : seconds === 0
-                ? 'En llamada'
+              : !remoteConnected
+                ? (isCaller ? `Llamando a ${displayName}...` : 'Conectando...')
                 : `En llamada • ${formatTimer(seconds)}`}
         </p>
         <p className="text-xs font-normal text-neutral-400">Buddy Voice & Video</p>
         {connectError ? (
           <p className="text-[11px] text-red-300 max-w-sm mx-auto">{connectError}</p>
+        ) : mediaWarning ? (
+          <p className="text-[11px] text-amber-300 max-w-sm mx-auto">{mediaWarning}</p>
         ) : null}
       </div>
 
@@ -178,12 +315,25 @@ export default function CallOverlay({
         {isVideo ? (
           <div className="w-full max-w-lg h-72 rounded-3xl bg-[#1E1D2D] border border-white/10 flex flex-col items-center justify-center relative overflow-hidden shadow-2xl">
             <div ref={remoteVideoRef} className="absolute inset-0" />
-            {isVideoOff ? (
+            {!remoteConnected ? (
               <div className="relative z-10 flex flex-col items-center space-y-3">
-                <div className="w-24 h-24 rounded-full bg-brand-primary text-white font-extrabold text-3xl flex items-center justify-center border-4 border-white/20">
-                  {contactName[0]?.toUpperCase() || 'C'}
+                <div className="w-24 h-24 rounded-full overflow-hidden bg-brand-primary text-white font-extrabold text-3xl flex items-center justify-center border-4 border-white/20">
+                  {resolvedAvatarUrl && !avatarFailed ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={resolvedAvatarUrl}
+                      alt={displayName}
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    displayName[0]?.toUpperCase() || '?'
+                  )}
                 </div>
-                <p className="text-xs text-neutral-400 font-normal">Cámara desactivada</p>
+                <p className="text-sm font-semibold text-white">{displayName}</p>
+                <p className="text-xs text-neutral-400 font-normal">
+                  {`Esperando a ${displayName}...`}
+                </p>
               </div>
             ) : null}
             <div
@@ -193,13 +343,26 @@ export default function CallOverlay({
           </div>
         ) : (
           <div className="flex max-w-full flex-col items-center space-y-4 px-2">
-            <div className="w-[100px] h-[100px] rounded-full bg-white text-brand-primary border-4 border-[#DDD6FE] font-extrabold text-4xl flex items-center justify-center shadow-2xl">
-              {contactName[0]?.toUpperCase() || 'C'}
+            <div className="w-[100px] h-[100px] rounded-full overflow-hidden bg-white text-brand-primary border-4 border-[#DDD6FE] font-extrabold text-4xl flex items-center justify-center shadow-2xl">
+              {resolvedAvatarUrl && !avatarFailed ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={resolvedAvatarUrl}
+                  alt={displayName}
+                  onError={() => setAvatarFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                displayName[0]?.toUpperCase() || '?'
+              )}
             </div>
             <div className="flex max-w-full items-center gap-2">
-              <h2 className="truncate font-semibold text-xl text-white">{contactName}</h2>
+              <h2 className="truncate font-semibold text-xl text-white">{displayName}</h2>
               {isVerified && <CheckCircle2 className="w-5 h-5 shrink-0 text-brand-primary" />}
             </div>
+            <p className="text-xs text-neutral-400">
+              {remoteConnected ? 'Llamada de voz conectada' : `Llamando a ${displayName}...`}
+            </p>
           </div>
         )}
       </div>

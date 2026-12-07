@@ -15,6 +15,7 @@ const BLOCKED_PREFIXES = [
   '/integrations/',
   '/chat/',
   '/calls/',
+  '/assistant/settings/',
 ];
 
 export interface RequestCacheStorage {

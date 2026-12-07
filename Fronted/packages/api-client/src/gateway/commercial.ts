@@ -653,15 +653,38 @@ async function mapImages(
     }));
 }
 
+async function resolveCategoryNamesByIds(
+    supabase: SupabaseClient,
+    ids: Array<unknown>,
+): Promise<Map<string, string>> {
+    const clean = Array.from(new Set(
+        ids.map((id) => String(id || '').trim()).filter(Boolean),
+    ));
+    if (clean.length === 0) return new Map();
+    const rows = (unwrap(await supabase
+        .from('categories')
+        .select('id, name')
+        .in('id', clean)) ?? []) as Json[];
+    return new Map(rows.map((r) => [String(r.id), String(r.name || '')]));
+}
+
 async function mapPublicOffer(
     supabase: SupabaseClient,
     row: Json,
 ): Promise<Json> {
+    const catNames = await resolveCategoryNamesByIds(supabase, [
+        row.category_id,
+        row.category_item_id,
+    ]);
     return {
         id: row.id,
         commercial_profile_id: row.business_id,
         catalog_id: row.catalog ?? '',
         offer_kind: row.offer_kind,
+        category_id: row.category_id ?? null,
+        category_name: row.category_id ? catNames.get(String(row.category_id)) ?? null : null,
+        category_item_id: row.category_item_id ?? null,
+        category_item_name: row.category_item_id ? catNames.get(String(row.category_item_id)) ?? null : null,
         title: row.title,
         description: row.description ?? null,
         pricing_strategy: row.pricing_strategy || 'fixed',
@@ -719,6 +742,13 @@ async function mapProfile(
         commercial_category_id: id,
         sort_order: index,
     }));
+    const categoryItemIds = Array.isArray(row.category_item_ids)
+        ? row.category_item_ids.map(String)
+        : [];
+    const itemNameMap = await resolveCategoryNamesByIds(supabase, categoryItemIds);
+    const categoryItemNames = categoryItemIds
+        .map((id) => itemNameMap.get(id))
+        .filter((name): name is string => Boolean(name));
 
     if (!owned) {
         return {
@@ -727,6 +757,9 @@ async function mapProfile(
             description: row.description || '',
             offer_type: row.offer_type,
             category: null,
+            category_ids: Array.isArray(row.category_ids) ? row.category_ids : [],
+            category_item_ids: categoryItemIds,
+            category_item_names: categoryItemNames,
             custom_activity_text: row.custom_activity_text ?? null,
             country_code: row.country_code || '',
             city: row.city || '',
@@ -777,6 +810,8 @@ async function mapProfile(
         country_code: row.country_code || '',
         city: row.city || '',
         category_ids: Array.isArray(row.category_ids) ? row.category_ids : [],
+        category_item_ids: categoryItemIds,
+        category_item_names: categoryItemNames,
         categories,
         logo_url: logoUrl,
         logo_url_expires_in_seconds: logoUrl ? SIGNED_URL_SECONDS : null,
@@ -807,8 +842,79 @@ function mapCatalog(businessId: string, row: Json): Json {
     };
 }
 
+function mapOrderItem(item: Json, fallbackCurrency: string): Json {
+    return {
+        ...item,
+        currency_code: String(item.currency_code || fallbackCurrency || 'COP'),
+        offer_snapshot: asJson(item.offer_snapshot),
+        original_terms: asJson(item.original_terms),
+        final_terms: asJson(item.final_terms),
+    };
+}
+
+function mapTimelineEventType(action: string, status: string | null): string {
+    const normalized = action.trim().toLowerCase();
+    const map: Record<string, string> = {
+        created: 'request_submitted',
+        submitted: 'request_submitted',
+        start_review: 'request_under_review',
+        under_review: 'request_under_review',
+        accept: 'request_accepted',
+        accepted: 'request_accepted',
+        reject: 'request_rejected',
+        rejected: 'request_rejected',
+        cancel: 'request_cancelled',
+        cancelled: 'request_cancelled',
+        complete: 'request_completed',
+        completed: 'request_completed',
+        proposal_created: 'proposal_created',
+        proposal_accepted: 'proposal_accepted',
+        proposal_rejected: 'proposal_rejected',
+        proposal_withdrawn: 'proposal_withdrawn',
+        payment_requested: 'payment_requested',
+        payment_proof_submitted: 'payment_proof_submitted',
+        payment_proof_rejected: 'payment_proof_rejected',
+        payment_proof_confirmed: 'payment_proof_confirmed',
+    };
+    if (map[normalized]) return map[normalized];
+    if (normalized.startsWith('request_') || normalized.startsWith('proposal_') || normalized.startsWith('payment_')) {
+        return normalized;
+    }
+    if (status === 'submitted') return 'request_submitted';
+    return normalized || 'request_updated';
+}
+
+function mapTimelineEvent(event: Json, order: Json): Json {
+    const rawAction = String(event.event_type || event.action || '');
+    const newStatus = event.new_status ?? event.status ?? order.status ?? null;
+    return {
+        id: String(event.id || createId()),
+        event_type: mapTimelineEventType(rawAction, newStatus ? String(newStatus) : null),
+        previous_status: event.previous_status ?? null,
+        new_status: newStatus,
+        actor_profile_id: event.actor_profile_id ?? null,
+        reason_code: event.reason_code ?? null,
+        reason_text: event.reason_text ?? null,
+        reference_type: event.reference_type ?? null,
+        reference_id: event.reference_id ?? null,
+        metadata: asJson(event.metadata),
+        created_at: String(event.created_at || event.at || order.created_at || new Date().toISOString()),
+    };
+}
+
+function buildRequestTimeline(order: Json): Json {
+    const events = asRows<Json>(order.history).map((event) => mapTimelineEvent(event, order));
+    return {
+        request_id: order.id,
+        request_status: order.status,
+        proposals: asRows<Json>(order.proposals),
+        events,
+    };
+}
+
 function mapOrder(row: Json): Json {
-    const items = asRows<Json>(row.items);
+    const currencyCode = String(row.currency_code || 'COP');
+    const items = asRows<Json>(row.items).map((item) => mapOrderItem(item, currencyCode));
 
     return {
         id: row.id,
@@ -817,7 +923,9 @@ function mapOrder(row: Json): Json {
         request_type: row.request_type || 'product_order',
         status: row.status,
         commercial_profile_id: row.business_id,
+        client_id: row.customer_id,
         customer_id: row.customer_id,
+        business_snapshot: asJson(row.business_snapshot),
         requested_modality: row.requested_modality ?? null,
         customer_note: row.customer_note ?? null,
         delivery_address: row.delivery_address ?? null,
@@ -826,7 +934,8 @@ function mapOrder(row: Json): Json {
         subtotal_amount: Number(row.subtotal_amount || 0),
         delivery_fee_amount: row.delivery_fee_amount ?? null,
         total_amount: Number(row.total_amount || 0),
-        currency_code: row.currency_code || 'COP',
+        currency_code: currencyCode,
+        final_terms: asJson(row.final_terms),
         items,
         item_count: items.length,
         proposals: asRows(row.proposals),
@@ -1034,6 +1143,7 @@ export async function handleCommercial(
     }
 
     if (parts[1] === 'public' && parts[2] === 'categories' && method === 'GET') {
+        const categoriesLimit = query.get('limit') ? limit : 500;
         let request = supabase
             .from('categories')
             .select('id, parent_id, offer_type, name, slug, sort_order')
@@ -1041,7 +1151,7 @@ export async function handleCommercial(
             .order('sort_order');
         if (query.get('offer_type')) request = request.eq('offer_type', query.get('offer_type'));
         if (query.get('search')) request = request.ilike('name', `%${query.get('search')}%`);
-        const categories = unwrap(await request.limit(limit)) ?? [];
+        const categories = unwrap(await request.limit(categoriesLimit)) ?? [];
         return { categories };
     }
 
@@ -1269,6 +1379,7 @@ export async function handleCommercial(
                 offer_type: payload.offer_type || 'mixed',
                 category_id: Array.isArray(payload.category_ids) ? payload.category_ids[0] ?? null : null,
                 category_ids: payload.category_ids || [],
+                category_item_ids: Array.isArray(payload.category_item_ids) ? payload.category_item_ids : [],
                 display_name: payload.display_name,
                 description: payload.description || '',
                 custom_activity_text: payload.custom_activity_text ?? null,
@@ -1287,7 +1398,9 @@ export async function handleCommercial(
                 modalities: payload.modalities || [],
                 hours: payload.hours || [],
                 social_links: payload.social_links || [],
-                publication_status: 'draft',
+                is_public: true,
+                is_available: true,
+                publication_status: 'published',
             })
             .select('*')
             .single()) as Json;
@@ -1367,6 +1480,9 @@ export async function handleCommercial(
                 patch.category_ids = payload.category_ids;
                 patch.category_id = payload.category_ids[0] ?? null;
             }
+            if (Array.isArray(payload.category_item_ids)) {
+                patch.category_item_ids = payload.category_item_ids;
+            }
             const hasAiUpdate = 'ai_auto_reply_enabled' in payload || 'ai_auto_reply_prompt' in payload;
             if (hasAiUpdate) {
                 const subRes = await supabase.rpc('get_my_subscription');
@@ -1422,6 +1538,7 @@ export async function handleCommercial(
                 };
             }
             if (method === 'POST' && !parts[4]) {
+                const accepted = payload.declaration_accepted === true;
                 const request = {
                     ...current,
                     id: current.id || createId(),
@@ -1432,7 +1549,9 @@ export async function handleCommercial(
                     tax_id: payload.tax_id,
                     business_address: payload.business_address,
                     review_note: payload.review_note ?? null,
-                    declaration_accepted_at: new Date().toISOString(),
+                    declaration_accepted_at: accepted
+                        ? (current.declaration_accepted_at || new Date().toISOString())
+                        : null,
                     declaration_version: payload.declaration_version,
                     is_editable: true,
                     updated_at: new Date().toISOString(),
@@ -1547,6 +1666,8 @@ export async function handleCommercial(
                         business_id: businessId,
                         catalog: payload.catalog_id ?? null,
                         offer_kind: payload.offer_kind || 'product',
+                        category_id: payload.category_id ?? null,
+                        category_item_id: payload.category_item_id ?? null,
                         title: payload.title,
                         description: payload.description ?? null,
                         pricing_strategy: payload.pricing_strategy || 'fixed',
@@ -1600,7 +1721,7 @@ export async function handleCommercial(
                     'original_price_amount', 'discount_percent',
                     'currency_code', 'duration_minutes', 'requires_booking',
                     'payment_policy', 'is_available', 'sort_order', 'track_inventory',
-                    'stock_quantity',
+                    'stock_quantity', 'category_id', 'category_item_id',
                 ]) {
                     if (key in payload) patch[key] = payload[key];
                 }
@@ -1940,12 +2061,7 @@ export async function handleCommercial(
 
         if (parts[3] === 'timeline' && method === 'GET') {
             return {
-                events: asRows<Json>(order.history).map((event) => ({
-                    id: event.id,
-                    type: event.action,
-                    at: event.at,
-                    status: event.status,
-                })),
+                timeline: buildRequestTimeline(order),
             };
         }
 
@@ -1957,10 +2073,13 @@ export async function handleCommercial(
                     business: {
                         id: business.id,
                         display_name: business.display_name,
+                        city: business.city ?? null,
+                        country_code: business.country_code ?? null,
+                        timezone: business.timezone || 'America/Bogota',
                         logo_file_id: business.logo_file_id ?? null,
                     },
                     permissions: requestPermissions,
-                    timeline: { events: asRows(order.history) },
+                    timeline: buildRequestTimeline(order),
                     payment_proofs: asRows(order.payment_proofs),
                     payment_attempts: {
                         attempts_used: asRows(order.payment_proofs).length,
@@ -1973,6 +2092,7 @@ export async function handleCommercial(
                         cancelled_after_max_attempts: false,
                     },
                     reservation: order.reservation ?? null,
+                    reservations: order.reservation ? [order.reservation] : [],
                     payment_options: {
                         commerce_request_id: order.id,
                         request_status: order.status,

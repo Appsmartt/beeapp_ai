@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction, requestText } from '@/components/AppDialogs';
 import { useState } from 'react';
 import {
     Archive,
@@ -314,10 +315,10 @@ export default function NotesSidebar({
     const [creatingTag, setCreatingTag] = useState(false);
 
     const requestRenameFolder = async (folder: NoteFolder) => {
-        const nextName = window.prompt(
+        const nextName = (await requestText(
         'Nuevo nombre de carpeta:',
         folder.name,
-        )?.trim();
+        ))?.trim();
 
         if (nextName && nextName !== folder.name) {
         await onRenameFolder(folder, nextName);
@@ -325,7 +326,7 @@ export default function NotesSidebar({
     };
 
     const requestDeleteFolder = async (folder: NoteFolder) => {
-        const accepted = window.confirm(
+        const accepted = await confirmAction(
         `¿Eliminar la carpeta “${folder.name}”? Las notas no se eliminarán; quedarán sin carpeta.`,
         );
 
@@ -335,10 +336,10 @@ export default function NotesSidebar({
     };
 
     const requestRenameTag = async (tag: NoteTag) => {
-        const nextName = window.prompt(
+        const nextName = (await requestText(
         'Nuevo nombre de etiqueta:',
         tag.name,
-        )?.trim();
+        ))?.trim();
 
         if (nextName && nextName !== tag.name) {
         await onRenameTag(tag, nextName);
@@ -346,7 +347,7 @@ export default function NotesSidebar({
     };
 
     const requestDeleteTag = async (tag: NoteTag) => {
-        const accepted = window.confirm(
+        const accepted = await confirmAction(
         `¿Eliminar la etiqueta “${tag.name}”? Las notas no se eliminarán.`,
         );
 

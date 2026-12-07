@@ -1,6 +1,7 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
+import { confirmAction } from '@/components/AppDialogs';
+import { FormEvent, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -224,7 +225,7 @@ export function ManageProfile({ businessId }: { businessId: string }) {
         );
         return;
       }
-      if (!confirm('¿Eliminar permanentemente este negocio? Esta acción no se puede deshacer.')) {
+      if (!await confirmAction('¿Eliminar permanentemente este negocio? Esta acción no se puede deshacer.')) {
         return;
       }
       await deleteCommercialProfile(auth, businessId);
@@ -339,6 +340,9 @@ function ProfileForm({
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
     () => profile.category_ids || (profile.category_id ? [profile.category_id] : []),
   );
+  const [selectedCategoryItemIds, setSelectedCategoryItemIds] = useState<string[]>(
+    () => profile.category_item_ids || [],
+  );
 
   const getSocialUrl = (platform: CommercialProfileSocialLink['platform']) =>
     profile.social_links?.find((s) => s.platform === platform)?.url || '';
@@ -356,7 +360,10 @@ function ProfileForm({
   useEffect(() => {
     let active = true;
     void getWebAuth()
-      .then((auth) => getPublicCommercialCategories(auth, { offer_type: offerType, limit: 100 }))
+      .then((auth) => getPublicCommercialCategories(auth, {
+        ...(offerType === 'mixed' ? {} : { offer_type: offerType }),
+        limit: 500,
+      }))
       .then((res) => {
         if (active) setAvailableCategories(res.categories || []);
       })
@@ -365,6 +372,17 @@ function ProfileForm({
       active = false;
     };
   }, [offerType]);
+
+  const parentCategories = availableCategories.filter((c) => !c.parent_id);
+  const itemsByParentId = availableCategories.reduce<Record<string, CommercialCategory[]>>((acc, cat) => {
+    if (!cat.parent_id) return acc;
+    if (!acc[cat.parent_id]) acc[cat.parent_id] = [];
+    acc[cat.parent_id].push(cat);
+    return acc;
+  }, {});
+  const selectedParentsWithItems = parentCategories.filter(
+    (cat) => selectedCategoryIds.includes(cat.id) && (itemsByParentId[cat.id]?.length ?? 0) > 0,
+  );
 
   const handleLogoFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -397,7 +415,11 @@ function ProfileForm({
 
   const toggleCategory = (catId: string) => {
     setSelectedCategoryIds((curr) => {
-      if (curr.includes(catId)) return curr.filter((id) => id !== catId);
+      if (curr.includes(catId)) {
+        const childIds = new Set((itemsByParentId[catId] || []).map((i) => i.id));
+        setSelectedCategoryItemIds((prevItems) => prevItems.filter((id) => !childIds.has(id)));
+        return curr.filter((id) => id !== catId);
+      }
       if (curr.length >= 5) {
         setNotice('Puedes elegir máximo 5 categorías.');
         return curr;
@@ -406,8 +428,22 @@ function ProfileForm({
     });
   };
 
+  const toggleCategoryItem = (itemId: string) => {
+    setSelectedCategoryItemIds((curr) =>
+      curr.includes(itemId) ? curr.filter((id) => id !== itemId) : [...curr, itemId],
+    );
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (selectedCategoryIds.length === 0) {
+      setNotice('Selecciona al menos una categoría para tu negocio.');
+      return;
+    }
+    if (selectedParentsWithItems.length > 0 && selectedCategoryItemIds.length === 0) {
+      setNotice('Selecciona al menos un ítem dentro de las categorías elegidas.');
+      return;
+    }
     const socialLinks: CommercialProfileSocialLink[] = [];
     if (instagramUrl.trim()) socialLinks.push({ platform: 'instagram', url: instagramUrl.trim() });
     if (websiteUrl.trim()) socialLinks.push({ platform: 'website', url: websiteUrl.trim() });
@@ -432,6 +468,7 @@ function ProfileForm({
       logo_file_id: logoFileId,
       modalities: selectedModalities,
       category_ids: selectedCategoryIds,
+      category_item_ids: selectedCategoryItemIds,
       custom_activity_text: customActivityText.trim() || null,
       social_links: socialLinks,
     });
@@ -643,14 +680,14 @@ function ProfileForm({
               </div>
             </section>
 
-            {/* Categorías (hasta 5) */}
-            {availableCategories.length > 0 ? (
-              <section className="space-y-2">
+            {/* Categorías (hasta 5) e Ítems */}
+            {parentCategories.length > 0 ? (
+              <section className="space-y-3">
                 <h4 className="text-[11px] font-extrabold uppercase tracking-wide text-[#8A72B2]">
                   Categorías ({selectedCategoryIds.length}/5)
                 </h4>
                 <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-[#E8D1F1] bg-white p-2.5">
-                  {availableCategories.map((cat) => {
+                  {parentCategories.map((cat) => {
                     const active = selectedCategoryIds.includes(cat.id);
                     return (
                       <button
@@ -668,6 +705,38 @@ function ProfileForm({
                     );
                   })}
                 </div>
+
+                {selectedParentsWithItems.length > 0 ? (
+                  <div className="space-y-2 rounded-xl border border-[#E8D1F1] bg-[#FAF7FD] p-3">
+                    <h5 className="text-[11px] font-extrabold uppercase tracking-wide text-[#5E1ABF]">
+                      Ítems del negocio *
+                    </h5>
+                    {selectedParentsWithItems.map((parent) => (
+                      <div key={parent.id} className="space-y-1">
+                        <span className="text-xs font-bold text-[#6C5A86]">{parent.name}</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(itemsByParentId[parent.id] || []).map((item) => {
+                            const active = selectedCategoryItemIds.includes(item.id);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => toggleCategoryItem(item.id)}
+                                className={`rounded-full border px-2.5 py-1 text-xs font-bold transition ${
+                                  active
+                                    ? 'border-[#6025D2] bg-[#6025D2] text-white'
+                                    : 'border-[#E7DDF2] bg-white text-[#5E506B] hover:border-[#C9A8E8]'
+                                }`}
+                              >
+                                {item.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
@@ -1263,8 +1332,10 @@ export function ManageOperation({ businessId }: { businessId: string }) {
         delivery_currency_code: String(form.get('delivery_currency_code') || 'COP'),
         booking_hold_minutes: Number(form.get('booking_hold_minutes') || 30),
         inventory_hold_minutes: Number(form.get('inventory_hold_minutes') || 30),
-        ai_auto_reply_enabled: form.get('ai_auto_reply_enabled') === 'on',
-        ai_auto_reply_prompt: String(form.get('ai_auto_reply_prompt') || '').trim().slice(0, 1500),
+        ...(loaded.data?.can_use_ai_auto_reply === true ? {
+          ai_auto_reply_enabled: form.get('ai_auto_reply_enabled') === 'on',
+          ai_auto_reply_prompt: String(form.get('ai_auto_reply_prompt') || '').trim().slice(0, 1500),
+        } : {}),
       });
       setNotice('Operación actualizada.');
       loaded.reload();
@@ -1627,6 +1698,7 @@ function OperationForm({
                 <textarea
                   id="operation-ai-prompt"
                   name="ai_auto_reply_prompt"
+                  disabled={!canUseBusinessAi}
                   rows={4}
                   maxLength={1500}
                   value={aiAutoReplyPrompt}
@@ -2094,7 +2166,7 @@ export function ManagePayments({ businessId }: { businessId: string }) {
   };
 
   const removeMethod = async (method: CommercialOwnedPaymentMethod) => {
-    if (!confirm(`¿Eliminar el método "${method.display_name}"?`)) return;
+    if (!await confirmAction(`¿Eliminar el método "${method.display_name}"?`)) return;
     try {
       const auth = await getWebAuth();
       await deleteOwnedCommercialPaymentMethod(auth, businessId, method.id);
@@ -2273,15 +2345,52 @@ export function ManageOffers({
   }, [businessId, archived]);
   const [notice, setNotice] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
+  const [allCategories, setAllCategories] = useState<CommercialCategory[]>([]);
+  const [newOfferKind, setNewOfferKind] = useState<'product' | 'service'>(
+    heading === 'Servicios' ? 'service' : 'product',
+  );
+  const [newCategoryId, setNewCategoryId] = useState('');
+  const [newCategoryItemId, setNewCategoryItemId] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void getWebAuth()
+      .then((auth) => getPublicCommercialCategories(auth, { limit: 500 }))
+      .then((res) => {
+        if (active) setAllCategories(res.categories || []);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const expectedNewType = newOfferKind === 'service' ? 'services' : 'products';
+  const availableNewParents = allCategories.filter(
+    (c) => !c.parent_id && c.offer_type === expectedNewType,
+  );
+  const availableNewItems = newCategoryId
+    ? allCategories.filter((c) => c.parent_id === newCategoryId)
+    : [];
 
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    if (availableNewParents.length > 0 && !newCategoryId) {
+      setNotice('Selecciona una categoría.');
+      return;
+    }
+    if (availableNewItems.length > 0 && !newCategoryItemId) {
+      setNotice('Selecciona un ítem dentro de la categoría.');
+      return;
+    }
     try {
       const auth = await getWebAuth();
       await createOwnedCommercialOffer(auth, businessId, {
-        offer_kind: String(data.get('offer_kind') || 'product') as 'product' | 'service',
+        offer_kind: newOfferKind,
+        category_id: newCategoryId || null,
+        category_item_id: newCategoryItemId || null,
         title: String(data.get('title') || ''),
         description: String(data.get('description') || ''),
         base_price_amount: Number(data.get('price') || 0),
@@ -2289,6 +2398,8 @@ export function ManageOffers({
         currency_code: 'COP',
       });
       form.reset();
+      setNewCategoryId('');
+      setNewCategoryItemId('');
       setNotice('Oferta creada.');
       loaded.reload();
     } catch (saveError) {
@@ -2309,7 +2420,6 @@ export function ManageOffers({
     : heading === 'Productos'
       ? 'Nuevo producto'
       : 'Nueva oferta';
-  const defaultKind = heading === 'Servicios' ? 'service' : 'product';
   const emptyNoun = heading === 'Servicios' ? 'servicios' : heading === 'Productos' ? 'productos' : 'ofertas';
 
   const offersBody = (
@@ -2346,12 +2456,55 @@ export function ManageOffers({
             <h3 className="text-base font-extrabold text-[#261743]">{formTitle}</h3>
             <p className="mt-1 text-xs text-[#786593]">Queda publicado en el perfil de tu negocio.</p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:items-end">
             <label className="block text-xs font-semibold text-[#4E3B68]">
               Tipo
-              <select name="offer_kind" className={fieldClass} defaultValue={defaultKind}>
+              <select
+                name="offer_kind"
+                className={fieldClass}
+                value={newOfferKind}
+                onChange={(e) => {
+                  setNewOfferKind(e.target.value as 'product' | 'service');
+                  setNewCategoryId('');
+                  setNewCategoryItemId('');
+                }}
+              >
                 <option value="product">Producto</option>
                 <option value="service">Servicio</option>
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-[#4E3B68]">
+              Categoría *
+              <select
+                className={fieldClass}
+                value={newCategoryId}
+                onChange={(e) => {
+                  setNewCategoryId(e.target.value);
+                  setNewCategoryItemId('');
+                }}
+                required={availableNewParents.length > 0}
+              >
+                <option value="">Selecciona una categoría</option>
+                {availableNewParents.map((cat) => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-[#4E3B68]">
+              Ítem *
+              <select
+                className={fieldClass}
+                value={newCategoryItemId}
+                onChange={(e) => setNewCategoryItemId(e.target.value)}
+                disabled={!newCategoryId || availableNewItems.length === 0}
+                required={availableNewItems.length > 0}
+              >
+                <option value="">
+                  {newCategoryId ? 'Selecciona un ítem' : 'Elige primero una categoría'}
+                </option>
+                {availableNewItems.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </select>
             </label>
             <label className="block text-xs font-semibold text-[#4E3B68]">
@@ -2366,7 +2519,9 @@ export function ManageOffers({
               Precio COP
               <input name="price" type="number" min="0" placeholder="35000" className={fieldClass} />
             </label>
-            <button type="submit" className={`${primaryButtonClass} w-full`}>Crear</button>
+            <div className="sm:col-span-2 lg:col-span-3">
+              <button type="submit" className={primaryButtonClass}>Crear</button>
+            </div>
           </div>
         </form>
       ) : null}
@@ -2659,6 +2814,9 @@ function OfferEditorForm({
   const [modalities, setModalities] = useState<CommercialModality[]>(
     () => activeOfferModalities(offer),
   );
+  const [editCategories, setEditCategories] = useState<CommercialCategory[]>([]);
+  const [offerCategoryId, setOfferCategoryId] = useState(offer.category_id || '');
+  const [offerCategoryItemId, setOfferCategoryItemId] = useState(offer.category_item_id || '');
   const [saving, setSaving] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -2673,6 +2831,8 @@ function OfferEditorForm({
   useEffect(() => {
     setTitle(offer.title);
     setDescription(offer.description || '');
+    setOfferCategoryId(offer.category_id || '');
+    setOfferCategoryItemId(offer.category_item_id || '');
     setPricingStrategy(offer.pricing_strategy || 'fixed');
     setPrice(offer.base_price_amount === null ? '' : String(offer.base_price_amount));
     setOriginalPrice(offer.original_price_amount == null ? '' : String(offer.original_price_amount));
@@ -2687,7 +2847,27 @@ function OfferEditorForm({
     setActiveImageIndex(0);
   }, [offer]);
 
+  useEffect(() => {
+    let active = true;
+    void getWebAuth()
+      .then((auth) => getPublicCommercialCategories(auth, { limit: 500 }))
+      .then((res) => {
+        if (active) setEditCategories(res.categories || []);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const isProduct = offer.offer_kind === 'product';
+  const expectedEditType = isProduct ? 'products' : 'services';
+  const editParentCategories = editCategories.filter(
+    (c) => !c.parent_id && c.offer_type === expectedEditType,
+  );
+  const editChildItems = offerCategoryId
+    ? editCategories.filter((c) => c.parent_id === offerCategoryId)
+    : [];
   const modalityOptions = isProduct ? PRODUCT_OFFER_MODALITIES : SERVICE_OFFER_MODALITIES;
   const status = offerStatusCopy(offer);
   const sortedImages = [...offer.images]
@@ -2780,7 +2960,7 @@ function OfferEditorForm({
   };
 
   const handleDeleteImage = async (imageId: string) => {
-    if (!confirm('¿Eliminar esta imagen de la oferta?')) return;
+    if (!await confirmAction('¿Eliminar esta imagen de la oferta?')) return;
     try {
       const auth = await getWebAuth();
       await deleteOwnedCommercialOfferImage(auth, businessId, offerId, imageId);
@@ -2792,7 +2972,7 @@ function OfferEditorForm({
   };
 
   const handleLifecycleAction = async (action: 'publish' | 'pause' | 'archive' | 'restore') => {
-    if (action === 'archive' && !confirm('¿Archivar esta oferta?')) return;
+    if (action === 'archive' && !await confirmAction('¿Archivar esta oferta?')) return;
     try {
       const auth = await getWebAuth();
       if (action === 'publish') await publishOwnedCommercialOffer(auth, businessId, offerId);
@@ -2816,7 +2996,7 @@ function OfferEditorForm({
         );
         return;
       }
-      if (!confirm('¿Eliminar permanentemente esta oferta?')) return;
+      if (!await confirmAction('¿Eliminar permanentemente esta oferta?')) return;
       await deleteOwnedCommercialOffer(auth, businessId, offerId);
       onDeleted();
     } catch (err) {
@@ -2906,6 +3086,14 @@ function OfferEditorForm({
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (editParentCategories.length > 0 && !offerCategoryId) {
+      setNotice('Selecciona una categoría para la oferta.');
+      return;
+    }
+    if (editChildItems.length > 0 && !offerCategoryItemId) {
+      setNotice('Selecciona un ítem dentro de la categoría.');
+      return;
+    }
     setSaving(true);
     setNotice('');
     try {
@@ -2913,6 +3101,8 @@ function OfferEditorForm({
       const needsPrice = pricingStrategy === 'fixed' || pricingStrategy === 'starting_at';
       await updateOwnedCommercialOffer(auth, businessId, offerId, {
         title: title.trim(),
+        category_id: offerCategoryId || null,
+        category_item_id: offerCategoryItemId || null,
         description: description.trim() || null,
         pricing_strategy: pricingStrategy,
         base_price_amount: needsPrice && price.trim() ? Number(price) : pricingStrategy === 'free' ? 0 : null,
@@ -3205,6 +3395,46 @@ function OfferEditorForm({
                   placeholder="Nombre de la oferta"
                 />
               </div>
+              {editParentCategories.length > 0 ? (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className={offerFieldLabelClass} htmlFor="offer-category">Categoría *</label>
+                    <select
+                      id="offer-category"
+                      value={offerCategoryId}
+                      onChange={(event) => {
+                        setOfferCategoryId(event.target.value);
+                        setOfferCategoryItemId('');
+                      }}
+                      className={fieldClass}
+                      required
+                    >
+                      <option value="">Selecciona una categoría</option>
+                      {editParentCategories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>{cat.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={offerFieldLabelClass} htmlFor="offer-category-item">Ítem *</label>
+                    <select
+                      id="offer-category-item"
+                      value={offerCategoryItemId}
+                      onChange={(event) => setOfferCategoryItemId(event.target.value)}
+                      className={fieldClass}
+                      disabled={!offerCategoryId || editChildItems.length === 0}
+                      required={editChildItems.length > 0}
+                    >
+                      <option value="">
+                        {offerCategoryId ? 'Selecciona un ítem' : 'Elige primero una categoría'}
+                      </option>
+                      {editChildItems.map((item) => (
+                        <option key={item.id} value={item.id}>{item.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
               <div>
                 <label className={offerFieldLabelClass} htmlFor="offer-description">Descripción</label>
                 <textarea
@@ -3585,59 +3815,131 @@ function verificationStatusPresentation(status: CommercialVerificationStatus): {
   }
 }
 
+type VerificationFormValues = {
+  applicant_type: 'natural' | 'legal';
+  legal_name: string;
+  tax_id: string;
+  business_address: string;
+  review_note: string;
+  declaration_accepted: boolean;
+};
+
 export function ManageVerification({ businessId }: { businessId: string }) {
   const loaded = useAsync(async () => {
     const auth = await getWebAuth();
-    return getOwnedCommercialVerification(auth, businessId);
+    const [verification, profileResponse] = await Promise.all([
+      getOwnedCommercialVerification(auth, businessId),
+      getOwnedCommercialProfile(auth, businessId).catch(() => null),
+    ]);
+    return {
+      verification,
+      profile: profileResponse?.profile ?? null,
+    };
   }, [businessId]);
   const [notice, setNotice] = useState('');
+  const [noticeTone, setNoticeTone] = useState<'info' | 'error'>('info');
+  const [savingMode, setSavingMode] = useState<'draft' | 'submit' | null>(null);
 
-  const save = async (event: FormEvent<HTMLFormElement>, submit: boolean, pdfFile?: File | null) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    if (form.get('declaration_accepted') !== 'on') {
-      setNotice('Debes aceptar la declaración de veracidad para continuar.');
-      return;
+  const save = async (
+    values: VerificationFormValues,
+    submit: boolean,
+    pdfFile?: File | null,
+  ): Promise<boolean> => {
+    if (savingMode) return false;
+
+    const legalName = values.legal_name.trim();
+    const taxId = values.tax_id.trim();
+    const businessAddress = values.business_address.trim();
+    const reviewNote = values.review_note.trim();
+
+    if (submit) {
+      if (!legalName) {
+        setNoticeTone('error');
+        setNotice('Ingresa el nombre legal o razón social del titular.');
+        return false;
+      }
+      if (!taxId) {
+        setNoticeTone('error');
+        setNotice('Ingresa el NIT, RUT o identificación tributaria.');
+        return false;
+      }
+      if (!businessAddress) {
+        setNoticeTone('error');
+        setNotice('Ingresa la dirección del negocio.');
+        return false;
+      }
+      if (!values.declaration_accepted) {
+        setNoticeTone('error');
+        setNotice('Debes aceptar la declaración de veracidad para enviar la solicitud.');
+        return false;
+      }
     }
+
+    if (pdfFile) {
+      const isPdf =
+        pdfFile.type === 'application/pdf' ||
+        pdfFile.name.toLowerCase().endsWith('.pdf');
+      if (!isPdf) {
+        setNoticeTone('error');
+        setNotice('El documento soporte debe estar en formato PDF.');
+        return false;
+      }
+      if (pdfFile.size > 10 * 1024 * 1024) {
+        setNoticeTone('error');
+        setNotice('El documento PDF no debe superar los 10 MB.');
+        return false;
+      }
+    }
+
+    setSavingMode(submit ? 'submit' : 'draft');
+    setNotice('');
     try {
       const auth = await getWebAuth();
       await saveOwnedCommercialVerification(auth, businessId, {
-        applicant_type: String(form.get('applicant_type') || 'natural') as 'natural' | 'legal',
-        legal_name: String(form.get('legal_name') || ''),
-        tax_id: String(form.get('tax_id') || ''),
-        business_address: String(form.get('business_address') || ''),
-        review_note: String(form.get('review_note') || ''),
-        declaration_accepted: true,
+        applicant_type: values.applicant_type,
+        legal_name: legalName,
+        tax_id: taxId,
+        business_address: businessAddress,
+        review_note: reviewNote || null,
+        declaration_accepted: values.declaration_accepted,
         declaration_version: 'v1',
       });
       if (pdfFile) {
-        if (pdfFile.type !== 'application/pdf') {
-          throw new Error('El documento soporte debe estar en formato PDF.');
-        }
-        if (pdfFile.size > 10 * 1024 * 1024) {
-          throw new Error('El documento PDF no debe superar los 10 MB.');
-        }
         const fd = new FormData();
         fd.append('files', pdfFile);
         const uploaded = await uploadCurrentWebStorageFiles(fd);
         const createdFile = uploaded.files?.[0];
-        if (createdFile?.id) {
-          await attachOwnedCommercialVerificationDocument(auth, businessId, {
-            file_id: createdFile.id,
-          });
+        if (!createdFile?.id) {
+          throw new Error('No fue posible adjuntar el archivo PDF.');
         }
+        await attachOwnedCommercialVerificationDocument(auth, businessId, {
+          file_id: createdFile.id,
+        });
       }
-      if (submit) await submitOwnedCommercialVerification(auth, businessId);
-      setNotice(submit ? 'Verificación enviada a revisión.' : 'Borrador guardado.');
+      if (submit) {
+        await submitOwnedCommercialVerification(auth, businessId);
+      }
+      setNoticeTone('info');
+      setNotice(
+        submit
+          ? 'Tu solicitud fue enviada y está en espera de revisión.'
+          : 'Borrador guardado correctamente.',
+      );
       loaded.reload();
+      return true;
     } catch (saveError) {
+      setNoticeTone('error');
       setNotice(actionError(saveError));
+      return false;
+    } finally {
+      setSavingMode(null);
     }
   };
 
-  const verificationStatus = loaded.data?.verification_status ?? 'not_requested';
+  const verificationStatus = loaded.data?.verification.verification_status ?? 'not_requested';
   const status = verificationStatusPresentation(verificationStatus);
-  const request = loaded.data?.request ?? null;
+  const request = loaded.data?.verification.request ?? null;
+  const profile = loaded.data?.profile ?? null;
   const StatusIcon = status.icon === 'check' ? ShieldCheck : ShieldAlert;
 
   return (
@@ -3682,8 +3984,11 @@ export function ManageVerification({ businessId }: { businessId: string }) {
 
           <VerificationForm
             request={request}
+            profile={profile}
             isEditable={request?.is_editable ?? true}
+            savingMode={savingMode}
             notice={notice}
+            noticeTone={noticeTone}
             onSave={save}
           />
         </div>
@@ -3694,37 +3999,75 @@ export function ManageVerification({ businessId }: { businessId: string }) {
 
 function VerificationForm({
   request,
+  profile,
   isEditable,
+  savingMode,
   notice,
+  noticeTone,
   onSave,
 }: {
   request: CommercialVerificationRequest | null;
+  profile: CommercialOwnedProfile | null;
   isEditable: boolean;
+  savingMode: 'draft' | 'submit' | null;
   notice: string;
-  onSave: (event: FormEvent<HTMLFormElement>, submit: boolean, pdfFile?: File | null) => void;
+  noticeTone: 'info' | 'error';
+  onSave: (values: VerificationFormValues, submit: boolean, pdfFile?: File | null) => Promise<boolean>;
 }) {
   const [applicantType, setApplicantType] = useState<'natural' | 'legal'>(request?.applicant_type || 'natural');
+  const [legalName, setLegalName] = useState(request?.legal_name || profile?.display_name || '');
+  const [taxId, setTaxId] = useState(request?.tax_id || '');
+  const [businessAddress, setBusinessAddress] = useState(request?.business_address || profile?.address || '');
+  const [reviewNote, setReviewNote] = useState(request?.review_note || '');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [declarationAccepted, setDeclarationAccepted] = useState(
     Boolean(request?.declaration_accepted_at),
   );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setApplicantType(request?.applicant_type || 'natural');
+    setLegalName(request?.legal_name || profile?.display_name || '');
+    setTaxId(request?.tax_id || '');
+    setBusinessAddress(request?.business_address || profile?.address || '');
+    setReviewNote(request?.review_note || '');
     setDeclarationAccepted(Boolean(request?.declaration_accepted_at));
-  }, [request]);
+  }, [request, profile?.display_name, profile?.address]);
 
-  const submitForReview = (event: MouseEvent<HTMLButtonElement>) => {
-    const form = event.currentTarget.form;
-    if (!form) return;
-    if (!form.reportValidity()) return;
-    onSave({ preventDefault() {}, currentTarget: form } as FormEvent<HTMLFormElement>, true, pdfFile);
+  const isBusy = savingMode !== null;
+  const isDisabled = !isEditable || isBusy;
+
+  const triggerSave = async (submit: boolean) => {
+    const ok = await onSave(
+      {
+        applicant_type: applicantType,
+        legal_name: legalName,
+        tax_id: taxId,
+        business_address: businessAddress,
+        review_note: reviewNote,
+        declaration_accepted: declarationAccepted,
+      },
+      submit,
+      pdfFile,
+    );
+    if (ok && pdfFile) {
+      setPdfFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleDraftSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void triggerSave(false);
   };
 
   return (
     <form
       className="overflow-hidden rounded-2xl border border-[#E7DDF2] bg-gradient-to-br from-white via-[#FFFCF9] to-[#F6EAFE] shadow-[0_10px_30px_rgba(116,39,213,0.08)]"
-      onSubmit={(event) => onSave(event, false, pdfFile)}
+      onSubmit={handleDraftSubmit}
+      noValidate
     >
       <div className="border-b border-[#F1EAF6] bg-white/85 px-4 py-4 backdrop-blur sm:px-5">
         <h3 className="text-base font-extrabold text-[#261743]">Datos de verificación</h3>
@@ -3733,10 +4076,9 @@ function VerificationForm({
         </p>
       </div>
 
-      <fieldset disabled={!isEditable} className="space-y-4 p-4 sm:p-5">
+      <fieldset disabled={isDisabled} className="space-y-4 p-4 sm:p-5">
         <div>
           <p className="mb-2 text-[11px] font-extrabold uppercase tracking-wide text-[#8A72B2]">Tipo de solicitante</p>
-          <input type="hidden" name="applicant_type" value={applicantType} />
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {([
               { value: 'natural' as const, label: 'Persona natural', Icon: User },
@@ -3769,20 +4111,20 @@ function VerificationForm({
             {applicantType === 'legal' ? 'Razón social' : 'Nombre legal'}
             <input
               name="legal_name"
-              defaultValue={request?.legal_name || ''}
+              value={legalName}
+              onChange={(e) => setLegalName(e.target.value)}
               placeholder={applicantType === 'legal' ? 'Ej. Appsmartt SAS' : 'Ej. Juan Pérez'}
               className={fieldClass}
-              required
             />
           </label>
           <label className={verificationFieldLabel}>
-            {applicantType === 'legal' ? 'NIT' : 'Cédula'}
+            {applicantType === 'legal' ? 'NIT' : 'Cédula / NIT / RUT'}
             <input
               name="tax_id"
-              defaultValue={request?.tax_id || ''}
+              value={taxId}
+              onChange={(e) => setTaxId(e.target.value)}
               placeholder={applicantType === 'legal' ? '900.123.456-7' : '1.234.567.890'}
               className={fieldClass}
-              required
             />
           </label>
         </div>
@@ -3791,17 +4133,17 @@ function VerificationForm({
           Dirección del negocio
           <input
             name="business_address"
-            defaultValue={request?.business_address || ''}
+            value={businessAddress}
+            onChange={(e) => setBusinessAddress(e.target.value)}
             placeholder="Calle, ciudad, departamento"
             className={fieldClass}
-            required
           />
         </label>
 
         {/* PDF Support Document upload */}
         <div className="rounded-xl border border-[#E8D1F1] bg-white p-3.5">
           <label className={verificationFieldLabel}>
-            Documento soporte en PDF (RUT / Cámara de Comercio / Cédula · máx 10 MB)
+            Documento soporte en PDF (opcional · RUT / Cámara de Comercio / Cédula · máx 10 MB)
           </label>
           {request?.document ? (
             <p className="mb-2 text-xs font-semibold text-emerald-700">
@@ -3813,8 +4155,9 @@ function VerificationForm({
               <FileUp className="h-4 w-4 shrink-0" />
               <span className="min-w-0 truncate">{pdfFile ? pdfFile.name : 'Seleccionar archivo PDF'}</span>
               <input
+                ref={fileInputRef}
                 type="file"
-                accept="application/pdf"
+                accept="application/pdf,.pdf"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0] || null;
@@ -3825,7 +4168,10 @@ function VerificationForm({
             {pdfFile ? (
               <button
                 type="button"
-                onClick={() => setPdfFile(null)}
+                onClick={() => {
+                  setPdfFile(null);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                }}
                 className="text-xs font-semibold text-rose-600 hover:underline"
               >
                 Quitar selección
@@ -3838,7 +4184,8 @@ function VerificationForm({
           Nota para el revisor (opcional)
           <textarea
             name="review_note"
-            defaultValue={request?.review_note || ''}
+            value={reviewNote}
+            onChange={(e) => setReviewNote(e.target.value)}
             placeholder="Contexto útil para la revisión"
             className={`${fieldClass} min-h-[88px] resize-y`}
             rows={3}
@@ -3849,7 +4196,6 @@ function VerificationForm({
           <input
             type="checkbox"
             name="declaration_accepted"
-            required
             checked={declarationAccepted}
             onChange={(e) => setDeclarationAccepted(e.target.checked)}
             className="mt-0.5 h-4 w-4 rounded border-[#C9A8E8] text-[#7427D5]"
@@ -3862,22 +4208,24 @@ function VerificationForm({
 
       <div className="flex flex-col gap-3 border-t border-[#F1EAF6] bg-[#FFFCF9] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         {notice ? (
-          <p className="text-xs font-semibold text-[#5E1ABF]">{notice}</p>
+          <p className={`text-xs font-semibold ${noticeTone === 'error' ? 'text-rose-600' : 'text-[#5E1ABF]'}`}>
+            {notice}
+          </p>
         ) : (
           <p className="text-xs text-[#B8A5D6]">Guarda borrador o envía cuando todo esté correcto.</p>
         )}
         <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <button type="submit" className={`${secondaryButtonClass} w-full sm:w-auto`} disabled={!isEditable}>
-            Guardar borrador
+          <button type="submit" className={`${secondaryButtonClass} w-full sm:w-auto`} disabled={isDisabled}>
+            {savingMode === 'draft' ? 'Guardando…' : 'Guardar borrador'}
           </button>
           <button
             type="button"
             className={`${primaryButtonClass} inline-flex w-full items-center justify-center gap-2 sm:w-auto`}
-            disabled={!isEditable}
-            onClick={submitForReview}
+            disabled={isDisabled}
+            onClick={() => void triggerSave(true)}
           >
             <Send className="h-4 w-4" aria-hidden />
-            Enviar a revisión
+            {savingMode === 'submit' ? 'Enviando…' : 'Enviar a revisión'}
           </button>
         </div>
       </div>

@@ -1,4 +1,26 @@
 import { getSupabase } from './supabase';
+import type {
+  DowngradeResourceKey,
+  MySubscriptionPayload,
+  OverLimitResourceSummary,
+  PausedResourceSummary,
+} from './appSettings';
+
+export type DowngradeSelectableItem = {
+  id: string;
+  title: string;
+  subtitle: string;
+  createdAt: string;
+};
+
+export type DowngradeOverLimitDetail = OverLimitResourceSummary & {
+  items: DowngradeSelectableItem[];
+};
+
+export type DowngradeOverLimitsResponse = {
+  overLimitResources: DowngradeOverLimitDetail[];
+  pausedResources: PausedResourceSummary[];
+};
 
 export type FactusPaymentStatus = 'ready' | 'paid' | 'failed';
 
@@ -23,6 +45,7 @@ export type BillingStatus = {
   reference: string;
   status: FactusPaymentStatus;
   activated: boolean;
+  simulated?: boolean;
   subscriptionId?: string | null;
   endsAt?: string | null;
   amount: number;
@@ -111,18 +134,12 @@ export async function startBillingCheckout(input: {
   };
 }
 
-export async function checkBillingStatus(reference: string): Promise<BillingStatus> {
-  const invoked = await getSupabase().functions.invoke('billing-status', {
-    body: { reference },
-  });
-  if (invoked.error || !invoked.data?.reference) {
-    throw new Error(await invokeMessage(invoked.error, invoked.data));
-  }
-  const data = invoked.data as Record<string, unknown>;
+function mapBillingStatusResponse(reference: string, data: Record<string, unknown>): BillingStatus {
   return {
     reference: String(data.reference || reference),
     status: parseStatus(data.status),
     activated: Boolean(data.activated),
+    simulated: Boolean(data.simulated),
     subscriptionId: typeof data.subscription_id === 'string' ? data.subscription_id : null,
     endsAt: typeof data.ends_at === 'string' ? data.ends_at : null,
     amount: Number(data.amount || 0),
@@ -131,6 +148,26 @@ export async function checkBillingStatus(reference: string): Promise<BillingStat
     expiresAt: typeof data.expires_at === 'string' && data.expires_at.trim() ? data.expires_at : null,
     collectedAt: typeof data.collected_at === 'string' && data.collected_at.trim() ? data.collected_at : null,
   };
+}
+
+export async function checkBillingStatus(reference: string): Promise<BillingStatus> {
+  const invoked = await getSupabase().functions.invoke('billing-status', {
+    body: { reference },
+  });
+  if (invoked.error || !invoked.data?.reference) {
+    throw new Error(await invokeMessage(invoked.error, invoked.data));
+  }
+  return mapBillingStatusResponse(reference, invoked.data as Record<string, unknown>);
+}
+
+export async function simulateSandboxBillingPayment(reference: string): Promise<BillingStatus> {
+  const invoked = await getSupabase().functions.invoke('billing-status', {
+    body: { reference, simulate_sandbox_payment: true },
+  });
+  if (invoked.error || !invoked.data?.reference) {
+    throw new Error(await invokeMessage(invoked.error, invoked.data));
+  }
+  return mapBillingStatusResponse(reference, invoked.data as Record<string, unknown>);
 }
 
 export async function listMyPayments(limit = 10): Promise<MyPaymentRecord[]> {
@@ -164,4 +201,98 @@ export async function listMyPayments(limit = 10): Promise<MyPaymentRecord[]> {
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? row.created_at ?? ''),
   }));
+}
+
+export async function getDowngradeOverlimits(): Promise<DowngradeOverLimitsResponse> {
+  const { data, error } = await getSupabase().rpc('get_downgrade_overlimits');
+  if (error) {
+    throw new Error(error.message);
+  }
+  const record = (data ?? {}) as Record<string, unknown>;
+  return {
+    overLimitResources: Array.isArray(record.overLimitResources)
+      ? (record.overLimitResources as DowngradeOverLimitDetail[])
+      : [],
+    pausedResources: Array.isArray(record.pausedResources)
+      ? (record.pausedResources as PausedResourceSummary[])
+      : [],
+  };
+}
+
+export async function resolveDowngradeSelection(
+  resource: DowngradeResourceKey,
+  keepIds: string[],
+): Promise<{
+  ok: boolean;
+  resource?: string;
+  keptCount?: number;
+  pausedCount?: number;
+  summary?: {
+    overLimitResources: OverLimitResourceSummary[];
+    pausedResources: PausedResourceSummary[];
+  };
+}> {
+  const { data, error } = await getSupabase().rpc('resolve_downgrade_selection', {
+    p_resource: resource,
+    p_keep_ids: keepIds,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? { ok: true }) as {
+    ok: boolean;
+    resource?: string;
+    keptCount?: number;
+    pausedCount?: number;
+    summary?: {
+      overLimitResources: OverLimitResourceSummary[];
+      pausedResources: PausedResourceSummary[];
+    };
+  };
+}
+
+export async function restoreDowngradePausedItems(
+  resource?: DowngradeResourceKey | null,
+): Promise<{
+  ok: boolean;
+  restored?: Record<string, number>;
+  summary?: {
+    overLimitResources: OverLimitResourceSummary[];
+    pausedResources: PausedResourceSummary[];
+  };
+}> {
+  const { data, error } = await getSupabase().rpc('restore_downgrade_paused_items', {
+    p_resource: resource ?? null,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? { ok: true }) as {
+    ok: boolean;
+    restored?: Record<string, number>;
+    summary?: {
+      overLimitResources: OverLimitResourceSummary[];
+      pausedResources: PausedResourceSummary[];
+    };
+  };
+}
+
+export async function cancelSubscriptionPlan(planId?: string | null): Promise<MySubscriptionPayload> {
+  const { data, error } = await getSupabase().rpc('cancel_subscription_plan', {
+    p_plan_id: planId ?? null,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? { subscription: null, plan: null }) as MySubscriptionPayload;
+}
+
+export async function reactivateSubscriptionPlan(planId?: string | null): Promise<MySubscriptionPayload> {
+  const { data, error } = await getSupabase().rpc('reactivate_subscription_plan', {
+    p_plan_id: planId ?? null,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? { subscription: null, plan: null }) as MySubscriptionPayload;
 }

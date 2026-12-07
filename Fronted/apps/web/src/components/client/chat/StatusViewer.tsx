@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Eye, Loader2, Send, ShoppingBag, Trash2, X } from 'lucide-react';
@@ -185,7 +186,7 @@ export default function StatusViewer({
 
   const handleArchiveStatus = async () => {
     if (archiving) return;
-    if (!confirm('¿Eliminar este estado?')) return;
+    if (!await confirmAction('¿Eliminar este estado?')) return;
     setArchiving(true);
     try {
       const auth = await getWebAuth();

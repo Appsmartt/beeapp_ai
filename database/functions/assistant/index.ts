@@ -3245,11 +3245,26 @@ Deno.serve(async (request) => {
       if (!encoded || encoded.length > 8_000_000) {
         return json({ message: "El audio es demasiado grande o está vacío." }, 400);
       }
+      const mime = String(body.mime || "audio/m4a").split(";")[0].trim().toLowerCase();
+      const extensions = new Map([
+        ["audio/webm", "webm"], ["video/webm", "webm"],
+        ["audio/mp4", "m4a"], ["audio/m4a", "m4a"], ["audio/x-m4a", "m4a"], ["video/mp4", "mp4"],
+        ["audio/ogg", "ogg"], ["application/ogg", "ogg"],
+        ["audio/wav", "wav"], ["audio/x-wav", "wav"],
+        ["audio/mpeg", "mp3"], ["audio/mp3", "mp3"], ["audio/flac", "flac"],
+      ]);
+      const extension = extensions.get(mime);
+      if (!extension) return json({ message: "El formato del audio no es compatible." }, 400);
+      let bytes: Uint8Array;
+      try {
+        bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+      } catch {
+        return json({ message: "La grabación no se pudo leer." }, 400);
+      }
       const transcriptionError = await chargeAi(supabase, "transcription", 2);
       if (transcriptionError) return json({ message: transcriptionError }, 402);
-      const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
       const form = new FormData();
-      form.append("file", new File([bytes], "audio.m4a", { type: String(body.mime || "audio/m4a") }));
+      form.append("file", new File([bytes], `audio.${extension}`, { type: mime }));
       form.append("model", Deno.env.get("OPENAI_TRANSCRIBE_MODEL") || "whisper-1");
       form.append("language", "es");
       const response = await openAi("audio/transcriptions", form);

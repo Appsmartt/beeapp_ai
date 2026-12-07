@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction, showNotice } from '@/components/AppDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
@@ -698,7 +699,7 @@ export default function NoteEdit({
         return Array.from(next.values());
       });
     } catch {
-      window.alert('No fue posible subir el archivo adjunto.');
+      await showNotice('No fue posible subir el archivo adjunto.');
     } finally {
       setUploadingBlockId(null);
     }
@@ -783,7 +784,7 @@ export default function NoteEdit({
       }
     } catch (error) {
       console.error('No se pudieron subir los archivos adjuntos', error);
-      window.alert('No fue posible subir uno o más archivos.');
+      await showNotice('No fue posible subir uno o más archivos.');
     } finally {
       setUploadingBlockId(null);
       setTargetFileBlockId(null);
@@ -798,7 +799,7 @@ export default function NoteEdit({
     listIndex?: number,
   ) => {
     if (
-      !window.confirm(
+      !await confirmAction(
         '¿Quitar este archivo de la nota? El archivo se desvinculará de esta nota.',
       )
     ) {
@@ -842,7 +843,7 @@ export default function NoteEdit({
       );
     } catch (error) {
       console.error('No se pudo eliminar el adjunto de la nota', error);
-      window.alert('No fue posible quitar el archivo de la nota.');
+      await showNotice('No fue posible quitar el archivo de la nota.');
     }
   };
 
@@ -952,11 +953,7 @@ export default function NoteEdit({
 
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm('¿Eliminar esta nota permanentemente?')) {
-                    onPermanentlyDelete(note);
-                  }
-                }}
+                onClick={() => onPermanentlyDelete(note)}
                 className="p-2 rounded-lg text-red-600 hover:bg-red-50"
                 title="Eliminar permanentemente"
               >

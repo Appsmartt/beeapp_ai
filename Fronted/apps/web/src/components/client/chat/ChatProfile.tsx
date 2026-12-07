@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { useEffect, useRef, useState } from 'react';
 import {
   cancelChatGroupInvite,
@@ -226,13 +227,13 @@ export default function ChatProfile({
     }
   };
 
-  const handleConfirmLeaveOrDelete = () => {
+  const handleConfirmLeaveOrDelete = async () => {
     if (!identityId) {
       onBack();
       return;
     }
     if (!isGroup) {
-      if (!confirm('¿Seguro que quieres eliminar esta conversación?')) return;
+      if (!await confirmAction('¿Seguro que quieres eliminar esta conversación?')) return;
       void getWebAuth()
         .then((auth) => clearChatConversation(auth, chat.id, { identity_id: identityId }))
         .then(() => {
@@ -248,7 +249,7 @@ export default function ChatProfile({
       return;
     }
 
-    if (!confirm('¿Seguro que quieres salir de este grupo?')) return;
+    if (!await confirmAction('¿Seguro que quieres salir de este grupo?')) return;
     void getWebAuth()
       .then((auth) => leaveChatGroup(auth, chat.id, { identity_id: identityId }))
       .then(() => {
@@ -260,9 +261,9 @@ export default function ChatProfile({
       });
   };
 
-  const handleDeactivateGroup = () => {
+  const handleDeactivateGroup = async () => {
     if (!isGroup || !isOwner || !identityId) return;
-    if (!confirm('¿Desactivar y eliminar este grupo para todos los miembros?')) return;
+    if (!await confirmAction('¿Desactivar y eliminar este grupo para todos los miembros?')) return;
     void getWebAuth()
       .then((auth) => deactivateChatGroup(auth, chat.id, { owner_identity_id: identityId }))
       .then(() => {
@@ -274,9 +275,9 @@ export default function ChatProfile({
       });
   };
 
-  const handleTransferOwnership = (member: GroupMember) => {
+  const handleTransferOwnership = async (member: GroupMember) => {
     if (!isGroup || !isOwner || !identityId) return;
-    if (!confirm(`¿Transferir la propiedad del grupo a ${member.name}?`)) return;
+    if (!await confirmAction(`¿Transferir la propiedad del grupo a ${member.name}?`)) return;
     void getWebAuth()
       .then((auth) =>
         transferChatGroupOwnership(auth, chat.id, {

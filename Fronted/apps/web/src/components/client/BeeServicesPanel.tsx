@@ -35,9 +35,9 @@ export function BeeServicesPanel({ onClose }: BeeServicesPanelProps) {
   }, []);
 
   return (
-    <div className="relative flex h-full flex-col bg-[#FFFCF9]">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-col bg-[#FFFCF9]">
       <header className="shrink-0 border-b border-[#F0EAF3] bg-[#FFFCF9] px-4 py-4 sm:px-6 sm:py-5">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <button
@@ -57,29 +57,29 @@ export function BeeServicesPanel({ onClose }: BeeServicesPanelProps) {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="grid w-full min-w-0 grid-cols-2 gap-2 md:flex md:w-auto md:shrink-0">
             <button
               type="button"
               onClick={reloadBusinesses}
               disabled={loadingBusinesses}
-              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#E7DDF2] bg-white px-3.5 text-xs font-extrabold text-[#5E1ABF] hover:bg-[#F6EAFE] disabled:opacity-50"
+              className="inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[#E7DDF2] bg-white px-2 py-2 text-center text-xs font-extrabold text-[#5E1ABF] hover:bg-[#F6EAFE] disabled:opacity-50 sm:px-3.5"
             >
-              <RefreshCw className={`h-4 w-4 ${loadingBusinesses ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 shrink-0 ${loadingBusinesses ? 'animate-spin' : ''}`} />
               Actualizar
             </button>
             <button
               type="button"
               onClick={() => router.push('/app/beeservices/create')}
-              className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#7427D5] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#5E1ABF] sm:w-auto"
+              className="inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl bg-[#7427D5] px-2 py-2 text-center text-xs font-extrabold text-white shadow-sm transition hover:bg-[#5E1ABF] sm:px-4 sm:text-sm"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               Crear negocio
             </button>
           </div>
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-24 sm:px-6">
         <div className="mx-auto w-full max-w-6xl space-y-5">
           {!loadingBusinesses && businesses.length > 0 ? (
             <div className="flex gap-3 rounded-2xl border border-[#E8D1F1] bg-gradient-to-r from-[#FAF4FF] via-[#FFFCF9] to-white p-4 shadow-sm sm:p-5">

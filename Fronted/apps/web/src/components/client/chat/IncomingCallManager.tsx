@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneOff, Video } from 'lucide-react';
 import {
   declineCall,
-  getActiveConversationCall,
   getCallDetail,
   getChatIdentities,
   getChatInbox,
@@ -14,12 +13,14 @@ import {
   type CallDetailResponse,
 } from '@beeapp/api-client';
 import { getRememberedChatIdentity, getWebAuth } from '@/lib/client/liveData';
+import { resolveProfileAvatarUrl } from '@/lib/client/profileAvatarService';
 import CallOverlay from './CallOverlay';
 
 interface IncomingCallInfo {
   callId: string;
   conversationId: string;
   callerName: string;
+  callerAvatarUrl?: string | null;
   isVideo: boolean;
   identityId: string;
 }
@@ -29,6 +30,7 @@ export default function IncomingCallManager() {
   const [activeCall, setActiveCall] = useState<{
     callId: string;
     callerName: string;
+    callerAvatarUrl?: string | null;
     isVideo: boolean;
     identityId: string;
     agora: AgoraCallCredentials;
@@ -92,6 +94,7 @@ export default function IncomingCallManager() {
         setIncoming((curr) => (curr?.callId === call.id ? null : curr));
         return;
       }
+      if (call.started_at && Date.now() - Date.parse(call.started_at) > 120_000) return;
       const myParticipant =
         detail.participant
         || detail.participants?.find((p) => p.identity_id === identityId);
@@ -99,18 +102,32 @@ export default function IncomingCallManager() {
         return;
       }
       const callerName =
-        conversationNameMapRef.current.get(call.conversation_id)
+        String(detail.caller_name || detail.display_name || '').trim()
+        || conversationNameMapRef.current.get(call.conversation_id)
         || 'Llamada entrante';
+      const avatarFileId = detail.caller_avatar_file_id || detail.avatar_file_id || null;
       setIncoming((curr) => {
         if (curr?.callId === call.id) return curr;
         return {
           callId: call.id,
           conversationId: call.conversation_id,
           callerName,
+          callerAvatarUrl: null,
           isVideo: call.call_type === 'video',
           identityId,
         };
       });
+      if (avatarFileId) {
+        void getWebAuth()
+          .then((auth) => resolveProfileAvatarUrl({ avatar_url: null, avatar_file_id: avatarFileId }, auth))
+          .then((url) => {
+            if (!mounted || !url) return;
+            setIncoming((curr) => (
+              curr?.callId === call.id ? { ...curr, callerAvatarUrl: url } : curr
+            ));
+          })
+          .catch(() => undefined);
+      }
     };
 
     const resolveIdentityAndCheck = async () => {
@@ -133,12 +150,14 @@ export default function IncomingCallManager() {
           conversationNameMapRef.current.set(conv.id, label);
         });
 
-        for (const conv of topConversations.slice(0, 5)) {
-          if (!mounted) return;
-          const active = await getActiveConversationCall(auth, conv.id, identityId).catch(() => null);
-          if (active) {
-            inspectCallDetail(active, identityId);
-          }
+        const { data } = await getSupabase().from('calls').select('id')
+          .in('status', ['ringing', 'active'])
+          .contains('participants', JSON.stringify([{ identity_id: identityId, status: 'invited' }]))
+          .gte('started_at', new Date(Date.now() - 120_000).toISOString())
+          .order('started_at', { ascending: false }).limit(1).maybeSingle();
+        if (mounted && data) {
+          const detail = await getCallDetail(auth, data.id, identityId).catch(() => null);
+          inspectCallDetail(detail, identityId);
         }
       } catch {
         // ignore background check error
@@ -194,6 +213,7 @@ export default function IncomingCallManager() {
       setActiveCall({
         callId: incoming.callId,
         callerName: incoming.callerName,
+        callerAvatarUrl: incoming.callerAvatarUrl,
         isVideo: incoming.isVideo,
         identityId: incoming.identityId,
         agora: response.agora,
@@ -226,8 +246,17 @@ export default function IncomingCallManager() {
       {incoming && !activeCall ? (
         <div className="fixed inset-x-3 top-3 z-[110] rounded-2xl border border-white/15 bg-[#18122B] p-4 text-white shadow-2xl animate-in fade-in slide-in-from-top-3 duration-200 sm:inset-auto sm:top-5 sm:right-5 sm:w-80">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full bg-brand-primary/25 border border-brand-primary/40 flex items-center justify-center font-bold text-sm text-white shrink-0">
-              {incoming.callerName.slice(0, 2).toUpperCase()}
+            <div className="w-11 h-11 rounded-full overflow-hidden bg-brand-primary/25 border border-brand-primary/40 flex items-center justify-center font-bold text-sm text-white shrink-0">
+              {incoming.callerAvatarUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={incoming.callerAvatarUrl}
+                  alt={incoming.callerName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                incoming.callerName.slice(0, 2).toUpperCase()
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-brand-primary uppercase tracking-wider">
@@ -263,7 +292,9 @@ export default function IncomingCallManager() {
       {activeCall ? (
         <CallOverlay
           contactName={activeCall.callerName}
+          contactAvatarUrl={activeCall.callerAvatarUrl}
           isVideo={activeCall.isVideo}
+          isCaller={false}
           agora={activeCall.agora}
           callId={activeCall.callId}
           actorIdentityId={activeCall.identityId}

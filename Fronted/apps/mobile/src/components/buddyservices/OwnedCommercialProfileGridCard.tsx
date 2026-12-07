@@ -70,6 +70,10 @@ function getPublicationHeadline(profile: CommercialOwnedProfile): string {
     return "Desactivado";
   }
 
+  if (profile.publication_status === "draft") {
+    return "Borrador";
+  }
+
   return "Suspendido";
 }
 
@@ -84,6 +88,7 @@ export default function OwnedCommercialProfileGridCard({
 }: OwnedCommercialProfileGridCardProps) {
   const isArchived = profile.publication_status === "archived";
   const isPaused = profile.publication_status === "paused";
+  const isDraft = profile.publication_status === "draft";
   const isSuspended = profile.publication_status === "suspended";
   const isPublished = profile.publication_status === "published";
   const isLive = isPublished && profile.is_available;
@@ -98,11 +103,13 @@ export default function OwnedCommercialProfileGridCard({
 
   const availabilitySubtitle = isLive
     ? "Disponible para clientes"
-    : isPaused
-      ? "Oculto para clientes"
-      : isArchived
-        ? "No visible para clientes"
-        : "No disponible para clientes";
+    : isDraft
+      ? "Sin publicar · Actívalo para hacerlo visible"
+      : isPaused
+        ? "Oculto para clientes"
+        : isArchived
+          ? "No visible para clientes"
+          : "No disponible para clientes";
 
   return (
     <View

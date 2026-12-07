@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Info,
   Check,
   Search,
   UserPlus,
@@ -150,6 +149,7 @@ export default function DiscoverPanel({
     return {
       id: actorId,
       name: item.display_name || 'Usuario',
+      avatarUrl: item.avatar_url,
       profession: item.occupation || (item.actor_type === 'commercial_profile' ? 'Perfil comercial' : 'Red Buddy'),
       activity: item.occupation || '',
       interests: [],
@@ -166,6 +166,7 @@ export default function DiscoverPanel({
     return {
       id: actorId,
       name: target.display_name || 'Usuario',
+      avatarUrl: target.avatar_url,
       profession: target.actor_type === 'commercial_profile' ? 'Perfil comercial' : 'Red Buddy',
       activity: '',
       interests: [],
@@ -179,14 +180,6 @@ export default function DiscoverPanel({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white">
-      {/* Aviso informativo */}
-      <div className="p-3 px-4 bg-brand-primary/5 border-b border-brand-primary/10 flex items-start gap-2 text-[11px] text-brand-primary font-normal shrink-0">
-        <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        <span>
-          Descubre personas y negocios en la red de estados y administra tus seguidores y solicitudes.
-        </span>
-      </div>
-
       {/* Buscador */}
       <div className="px-4 pt-3 pb-2 border-b border-neutral-100">
         <div className="flex items-center gap-2 rounded-xl bg-neutral-100 px-3 py-2">

@@ -1,3 +1,4 @@
+import { useAssistantInboxPreview } from '../../../src/hooks/useAssistantInboxPreview';
 import {
   useCallback,
   useEffect,
@@ -197,6 +198,7 @@ export default function ChatListScreen() {
   const [commercialIdentityLoading, setCommercialIdentityLoading] = useState(
     isCommercialContext,
   );
+  const assistantPreview = useAssistantInboxPreview(!isCommercialContext);
   const [assistantName, setAssistantName] = useState('Buddy AI');
   const [assistantInboxPinned, setAssistantInboxPinned] = useState(true);
   const [assistantInboxMuted, setAssistantInboxMuted] = useState(false);
@@ -1045,9 +1047,11 @@ export default function ChatListScreen() {
         ? {
             id: 'assistant',
             name: assistantName,
-            lastMessage: 'Pregúntame o pídeme que haga algo en la app.',
+            lastMessage: assistantPreview?.content.trim() || 'Pregúntame o pídeme que haga algo en la app.',
             isCallNotice: false,
-            time: '',
+            time: assistantPreview
+              ? new Date(assistantPreview.created_at).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })
+              : '',
             unreadCount: 0,
             isGroup: false,
             status: 'read' as const,
@@ -1072,6 +1076,7 @@ export default function ChatListScreen() {
       assistantInboxMuted,
       assistantInboxPinned,
       assistantName,
+      assistantPreview,
       isCommercialContext,
     ],
   );
@@ -2151,7 +2156,9 @@ export default function ChatListScreen() {
                   homeSearch.active
                   && !homeSearch.matchesQuery(
                     aiChat?.name,
-                    aiChat?.lastMessage,
+                    previewProtectionReady && !protectedChatIds.has('assistant')
+                      ? aiChat?.lastMessage
+                      : undefined,
                   )
                     ? undefined
                     : isGroupsTab || activeCategoryId

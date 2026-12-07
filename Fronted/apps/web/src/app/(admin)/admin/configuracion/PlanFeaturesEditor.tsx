@@ -5,15 +5,19 @@ import { ChevronUp, ChevronDown, X, Plus } from 'lucide-react';
 import type { PlanEntitlements } from '@/lib/admin/types';
 
 interface PlanFeaturesEditorProps {
+  planId: string;
   entitlements: PlanEntitlements;
+  deviceLimit: number;
   caracteristicas: string[];
   isSuperadmin?: boolean;
   onEntitlementsChange: (value: PlanEntitlements) => void;
+  onDeviceLimitChange: (value: number) => void;
   onCaracteristicasChange: (list: string[]) => void;
 }
 
 const NUMBER_FIELDS: Array<{ key: keyof PlanEntitlements; label: string }> = [
-  { key: 'groups', label: 'Grupos' },
+  { key: 'contacts', label: 'Contactos máximos (downgrade)' },
+  { key: 'groups', label: 'Grupos de chat' },
   { key: 'groupMembers', label: 'Integrantes por grupo' },
   { key: 'callMinutes', label: 'Minutos de llamadas al mes' },
   { key: 'mailAccounts', label: 'Cuentas de correo' },
@@ -22,16 +26,18 @@ const NUMBER_FIELDS: Array<{ key: keyof PlanEntitlements; label: string }> = [
   { key: 'mailStorageGb', label: 'Correo (GB)' },
   { key: 'catalogOffers', label: 'Productos del catálogo' },
   { key: 'aiCredits', label: 'Créditos de IA al mes' },
-  { key: 'signatures', label: 'Firmas al mes' },
-  { key: 'documentJobs', label: 'Trabajos de documentos' },
-  { key: 'transcriptionMinutes', label: 'Minutos de transcripción' },
+  { key: 'documentJobs', label: 'Trabajos de documentos al mes' },
+  { key: 'transcriptionMinutes', label: 'Minutos de transcripción al mes' },
 ];
 
 export default function PlanFeaturesEditor({
+  planId,
   entitlements,
+  deviceLimit,
   caracteristicas,
   isSuperadmin = false,
   onEntitlementsChange,
+  onDeviceLimitChange,
   onCaracteristicasChange,
 }: PlanFeaturesEditorProps) {
   const [nueva, setNueva] = useState('');
@@ -62,8 +68,21 @@ export default function PlanFeaturesEditor({
     <>
       <div className="panel-card">
         <span className="panel-card-title">Cupos del plan</span>
-        <p className="form-hint">Vacío o “Sin límite” significa que ese cupo no se corta. Los precios de arriba son los que cobra Factus Pay (Bre-B), en pesos.</p>
+        <p className="form-hint">
+          Vacío o “Sin límite” significa que ese cupo no se corta. Los usuarios gratuitos combinan automáticamente los permisos de Buddy Free (personal) y Services Free (comercial).
+        </p>
         <div className="plan-limits-grid">
+          <div className="form-field">
+            <label className="form-field-label">Dispositivos activos máximos</label>
+            <input
+              type="number"
+              min={1}
+              className="form-field-input"
+              value={String(Math.max(1, Number(deviceLimit) || 1))}
+              onChange={(event) => onDeviceLimitChange(Math.max(1, Number(event.target.value) || 1))}
+            />
+            <span className="form-hint">Al superar el límite se cierra la sesión más antigua.</span>
+          </div>
           {NUMBER_FIELDS.map((field) => {
             const value = entitlements[field.key];
             const unlimited = value == null;
@@ -123,8 +142,11 @@ export default function PlanFeaturesEditor({
         </div>
         <div className="feature-toggle-list">
           {([
-            ['transcription', 'Transcripción y resúmenes'],
-            ['documentProcessing', 'Procesamiento de documentos'],
+            ['transcription', 'Transcripción de audio y llamadas'],
+            ['smartSummaries', 'Resúmenes inteligentes de correo'],
+            ['documentProcessing', 'Procesamiento de documentos con IA'],
+            ['commercialStats', 'Estadísticas comerciales del negocio'],
+            ['promotionTools', 'Herramientas de promoción y descuentos'],
           ] as const).map(([key, label]) => (
             <div key={key} className="feature-toggle-row">
               <span className="feature-toggle-label">{label}</span>
@@ -138,6 +160,9 @@ export default function PlanFeaturesEditor({
             </div>
           ))}
           {([
+            ...(planId !== 'services_free'
+              ? ([['canStartCalls', 'Permitir iniciar llamadas']] as const)
+              : ([] as const)),
             ['chatAutoReplyPersonal', 'IA responde chats personales (1-a-1)'],
             ['chatAutoReplyBusiness', 'IA responde chats de negocios'],
           ] as const).map(([key, label]) => (
@@ -164,40 +189,9 @@ export default function PlanFeaturesEditor({
         </div>
         <p className="form-hint" style={{ marginTop: 6 }}>
           {isSuperadmin
-            ? 'Control estratégico de Superadmin: activa en qué planes los usuarios podrán habilitar Buddy AI para responder chats personales y de sus negocios.'
-            : 'Los permisos de IA automática en chats solo pueden ser editados por un Superadmin.'}
+            ? 'Todos los controles mostrados tienen efecto real inmediato en backend. Al habilitar IA en chats de negocio, el usuario solo necesita activar el switch de IA en su negocio o en el chat.'
+            : 'Los permisos estratégicos de llamadas e IA automática en chats solo pueden ser editados por un Superadmin.'}
         </p>
-        <div className="form-field">
-          <label className="form-field-label">Storage extra</label>
-          <select
-            className="form-field-input"
-            value={String(entitlements.storageAddon)}
-            onChange={(event) => onEntitlementsChange({
-              ...entitlements,
-              storageAddon: event.target.value === 'true' ? true : event.target.value === 'false' ? false : event.target.value,
-            })}
-          >
-            <option value="false">No</option>
-            <option value="true">Sí</option>
-            <option value="included">Incluido</option>
-          </select>
-        </div>
-        <div className="form-field">
-          <label className="form-field-label">Créditos de IA extra</label>
-          <select
-            className="form-field-input"
-            value={String(entitlements.extraAiCredits)}
-            onChange={(event) => onEntitlementsChange({
-              ...entitlements,
-              extraAiCredits: event.target.value === 'true' ? true : event.target.value === 'false' ? false : event.target.value,
-            })}
-          >
-            <option value="false">No</option>
-            <option value="true">Sí</option>
-            <option value="discount">Sí, con descuento</option>
-            <option value="included">Incluido</option>
-          </select>
-        </div>
         <div className="form-field">
           <label className="form-field-label">Espacios promocionados</label>
           <select

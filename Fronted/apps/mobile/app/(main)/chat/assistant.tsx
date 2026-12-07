@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { appAlert } from '../../../src/components/feedback/appAlert';
-import { Bot, ChevronLeft, Mic, Send, Volume2 } from 'lucide-react-native';
+import { Bot, ChevronLeft, MapPin, Mic, Send, Store, Volume2 } from 'lucide-react-native';
 import { colors, radii, spacing } from '@beeapp/design-system';
 import {
     cancelAssistantAction,
@@ -59,6 +59,16 @@ function rememberedResolution(
 
 function providerName(item: Record<string, unknown>): string {
     return String(item.business_name || item.title || 'Proveedor');
+}
+
+function formatProviderPrice(item: Record<string, unknown>): string | null {
+    const amount = Number(item.base_price_amount);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    return new Intl.NumberFormat('es-CO', {
+        style: 'currency',
+        currency: 'COP',
+        maximumFractionDigits: 0,
+    }).format(amount);
 }
 
 const INLINE_MARK = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g;
@@ -352,8 +362,13 @@ export default function AssistantChatScreen() {
                                             light={message.role === 'user'}
                                         />
                                         {message.role === 'assistant' ? (
-                                            <TouchableOpacity onPress={() => void speak(plainSpeech(message.content))}>
-                                                <Volume2 size={16} color={colors.brand.primary} />
+                                            <TouchableOpacity
+                                                style={styles.audioBtn}
+                                                onPress={() => void speak(plainSpeech(message.content))}
+                                                activeOpacity={0.75}
+                                            >
+                                                <Volume2 size={14} color={colors.brand.primary} />
+                                                <Text style={styles.audioBtnText}>Escuchar</Text>
                                             </TouchableOpacity>
                                         ) : null}
                                     </View>
@@ -475,21 +490,73 @@ function CardView({
     if (card.type === 'providers') {
         const items = Array.isArray(card.items) ? card.items : [];
         return (
-            <View style={styles.card}>
-                <Text style={styles.cardTitle}>Proveedores</Text>
-                {items.map((item) => (
-                    <View key={String(item.offer_id || item.business_id)} style={styles.provider}>
-                        <View style={styles.flex}>
-                            <Text style={styles.cardText}>{providerName(item)}</Text>
-                            <Text style={styles.cardMuted}>
-                                {String(item.title || '')}{item.city ? ` · ${String(item.city)}` : ''}
-                            </Text>
+            <View style={[styles.card, styles.cardWide]}>
+                <View style={styles.providersHeader}>
+                    <View style={styles.providersHeaderLeft}>
+                        <View style={styles.providersHeaderIcon}>
+                            <Store size={14} color={colors.brand.primary} />
                         </View>
-                        <TouchableOpacity style={styles.primary} disabled={busy} onPress={() => onChoose(item)}>
-                            <Text style={styles.primaryText}>Elegir</Text>
-                        </TouchableOpacity>
+                        <Text style={styles.cardTitle}>Proveedores</Text>
                     </View>
-                ))}
+                    <View style={styles.providersCountPill}>
+                        <Text style={styles.providersCountText}>{items.length}</Text>
+                    </View>
+                </View>
+                <View style={styles.providersList}>
+                    {items.map((item, idx) => {
+                        const name = providerName(item);
+                        const offerTitle = String(item.title || '').trim();
+                        const showOfferTitle = Boolean(offerTitle && offerTitle !== name);
+                        const city = item.city ? String(item.city).trim() : '';
+                        const priceText = formatProviderPrice(item);
+                        const isOpen = item.is_open_now === true;
+
+                        return (
+                            <View key={`${String(item.offer_id || item.business_id || idx)}-${idx}`} style={styles.provider}>
+                                <View style={styles.providerInfo}>
+                                    <View style={styles.providerNameRow}>
+                                        <Text style={styles.providerName} numberOfLines={2}>
+                                            {name}
+                                        </Text>
+                                        {isOpen ? (
+                                            <View style={styles.openBadge}>
+                                                <Text style={styles.openBadgeText}>Abierto</Text>
+                                            </View>
+                                        ) : null}
+                                    </View>
+                                    {showOfferTitle ? (
+                                        <Text style={styles.providerOffer} numberOfLines={2}>
+                                            {offerTitle}
+                                        </Text>
+                                    ) : null}
+                                    {city || priceText ? (
+                                        <View style={styles.providerMetaRow}>
+                                            {city ? (
+                                                <View style={styles.providerCityWrap}>
+                                                    <MapPin size={11} color={colors.neutral.gray500} />
+                                                    <Text style={styles.providerCity} numberOfLines={1}>
+                                                        {city}
+                                                    </Text>
+                                                </View>
+                                            ) : null}
+                                            {priceText ? (
+                                                <Text style={styles.providerPrice}>{priceText}</Text>
+                                            ) : null}
+                                        </View>
+                                    ) : null}
+                                </View>
+                                <TouchableOpacity
+                                    style={[styles.primary, styles.chooseBtn]}
+                                    disabled={busy}
+                                    onPress={() => onChoose(item)}
+                                    activeOpacity={0.85}
+                                >
+                                    <Text style={styles.primaryText}>Elegir</Text>
+                                </TouchableOpacity>
+                            </View>
+                        );
+                    })}
+                </View>
             </View>
         );
     }
@@ -542,9 +609,25 @@ const styles = StyleSheet.create({
     },
     thread: { padding: spacing.md, paddingBottom: 24, flexGrow: 1 },
     empty: { color: colors.neutral.gray600, textAlign: 'center', marginTop: 32, lineHeight: 20 },
-    bubble: { maxWidth: '86%', borderRadius: radii.xl, padding: 12, marginBottom: 8 },
+    bubble: { maxWidth: '88%', borderRadius: radii.xl, padding: 12, marginBottom: 8 },
     bubbleUser: { alignSelf: 'flex-end', backgroundColor: colors.brand.primary },
     bubbleAssistant: { alignSelf: 'flex-start', backgroundColor: colors.neutral.white, gap: 8 },
+    audioBtn: {
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#F5F0FF',
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        marginTop: 2,
+    },
+    audioBtnText: {
+        fontSize: 11.5,
+        fontWeight: '700',
+        color: colors.brand.primary,
+    },
     bubbleText: { color: colors.neutral.text, fontSize: 14, lineHeight: 20 },
     bubbleTextUser: { color: colors.neutral.white },
     messageBody: { gap: 2 },
@@ -562,9 +645,46 @@ const styles = StyleSheet.create({
         maxWidth: '92%',
         gap: 8,
     },
-    cardTitle: { fontSize: 13, fontWeight: '700', color: colors.brand.primary },
+    cardWide: {
+        width: '92%',
+        padding: 14,
+        gap: 10,
+    },
+    cardTitle: { fontSize: 13.5, fontWeight: '800', color: colors.brand.primary },
     cardText: { fontSize: 13, color: colors.neutral.text, lineHeight: 18 },
     cardMuted: { fontSize: 12, color: colors.neutral.gray600 },
+    providersHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    providersHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+    },
+    providersHeaderIcon: {
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        backgroundColor: '#F3E8FF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    providersCountPill: {
+        backgroundColor: '#F5F0FF',
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+    },
+    providersCountText: {
+        fontSize: 11,
+        fontWeight: '800',
+        color: colors.brand.primary,
+    },
+    providersList: {
+        gap: 8,
+    },
     detailsBox: {
         backgroundColor: colors.neutral.gray50,
         borderRadius: radii.md,
@@ -611,7 +731,77 @@ const styles = StyleSheet.create({
         color: colors.neutral.gray600,
     },
     cardActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-    provider: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    provider: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        backgroundColor: '#F9F7FD',
+        borderWidth: 1,
+        borderColor: '#ECE5F7',
+        borderRadius: radii.md,
+        padding: 10,
+    },
+    providerInfo: {
+        flex: 1,
+        minWidth: 0,
+        gap: 3,
+    },
+    providerNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 6,
+    },
+    providerName: {
+        fontSize: 13.5,
+        fontWeight: '700',
+        color: colors.neutral.text,
+        flexShrink: 1,
+    },
+    openBadge: {
+        backgroundColor: '#ECFDF5',
+        borderRadius: 999,
+        paddingHorizontal: 6,
+        paddingVertical: 1.5,
+    },
+    openBadgeText: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: '#047857',
+    },
+    providerOffer: {
+        fontSize: 12,
+        color: colors.neutral.gray700,
+        lineHeight: 16,
+    },
+    providerMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 1,
+    },
+    providerCityWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 3,
+    },
+    providerCity: {
+        fontSize: 11.5,
+        color: colors.neutral.gray600,
+    },
+    providerPrice: {
+        fontSize: 11.5,
+        fontWeight: '700',
+        color: colors.brand.primary,
+    },
+    chooseBtn: {
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: radii.md,
+        minWidth: 72,
+        alignItems: 'center',
+    },
     primary: { backgroundColor: colors.brand.primary, borderRadius: radii.lg, paddingHorizontal: 16, paddingVertical: 9 },
     primaryText: { color: colors.neutral.white, fontWeight: '700', fontSize: 13 },
     secondary: { borderRadius: radii.lg, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: colors.neutral.gray100 },

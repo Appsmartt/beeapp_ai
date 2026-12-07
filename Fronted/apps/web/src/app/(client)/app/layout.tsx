@@ -9,6 +9,7 @@ import NavigationProgress from '@/components/client/NavigationProgress';
 import { AppRouteSkeleton } from '@/components/client/RouteSkeleton';
 import { VoiceFabVisibility } from '@/components/client/VoiceAssistantFab';
 import IncomingCallManager from '@/components/client/chat/IncomingCallManager';
+import { DowngradeRetentionBanner } from '@/components/client/DowngradeRetentionModal';
 import { setActiveBusinessCartUserId } from '@/lib/client/businessCart';
 import { getWebAuth } from '@/lib/client/webAuth';
 
@@ -99,6 +100,7 @@ export default function AppLayout({
                 <NavigationProgress />
               </Suspense>
               <IncomingCallManager />
+              <DowngradeRetentionBanner />
               <OnboardingGate>{children}</OnboardingGate>
             </div>
           </div>

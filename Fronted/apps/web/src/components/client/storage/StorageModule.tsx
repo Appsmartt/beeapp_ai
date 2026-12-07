@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   ChangeEvent,
   useCallback,
@@ -773,7 +774,7 @@ export default function StorageModule() {
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       `¿Deseas eliminar la etiqueta “${category.name}”?`,
     );
 
@@ -962,7 +963,7 @@ export default function StorageModule() {
     item: WebStorageItem,
   ) => {
     if (item.shareId) {
-      const confirmed = window.confirm(
+      const confirmed = await confirmAction(
         `¿Ocultar “${item.name}” de tus archivos compartidos?`,
       );
       if (!confirmed) return;
@@ -985,7 +986,7 @@ export default function StorageModule() {
     }
 
     if (item.type === 'folder') {
-      const confirmed = window.confirm(
+      const confirmed = await confirmAction(
         `¿Deseas eliminar la carpeta “${item.name}”?`,
       );
       if (!confirmed) return;
@@ -1007,7 +1008,7 @@ export default function StorageModule() {
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       `¿Deseas mover “${item.name}” a la papelera?`,
     );
 
@@ -1058,7 +1059,7 @@ export default function StorageModule() {
 
   const handlePermanentlyDeleteFile = async (item: WebStorageItem) => {
     if (item.type === 'folder') return;
-    if (!window.confirm(`¿Eliminar “${item.name}” permanentemente? Esta acción no se puede deshacer.`)) {
+    if (!await confirmAction(`¿Eliminar “${item.name}” permanentemente? Esta acción no se puede deshacer.`)) {
       return;
     }
     try {

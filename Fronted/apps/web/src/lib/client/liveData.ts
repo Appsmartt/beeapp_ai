@@ -32,7 +32,7 @@ import {
   uploadChatAttachment,
   getStatusViewers,
   getAssistantSettings,
-  listAssistantMessages,
+  getLatestAssistantMessage,
   listProtectedChats,
   getChatMessageAttachmentAccess,
 } from '@beeapp/api-client';
@@ -187,19 +187,14 @@ function lockChatItem(chat: ChatItem): ChatItem {
 async function loadAssistantInboxItem(identityId: string, locked = false): Promise<ChatItem | null> {
   try {
     const auth = await getWebAuth();
-    const [settingsResponse, messagesResponse] = await Promise.all([
+    const [settingsResponse, last] = await Promise.all([
       getAssistantSettings(auth),
-      locked
-        ? Promise.resolve({ messages: [] })
-        : listAssistantMessages(auth).catch(() => ({ messages: [] })),
+      locked ? Promise.resolve(null) : getLatestAssistantMessage(identityId),
     ]);
     const settings = settingsResponse.settings;
     if (settings?.inbox_pinned === false) {
       return null;
     }
-
-    const messages = messagesResponse.messages || [];
-    const last = messages[messages.length - 1];
 
     return {
       id: ASSISTANT_CHAT_ID,
@@ -220,7 +215,7 @@ async function loadAssistantInboxItem(identityId: string, locked = false): Promi
   }
 }
 
-export async function loadInbox(): Promise<{ identityId: string; chats: ChatItem[]; categories: ChatCategory[] }> {
+export async function loadInbox({ announcePresence = true } = {}): Promise<{ identityId: string; chats: ChatItem[]; categories: ChatCategory[] }> {
   const auth = await getWebAuth();
   const bootstrap = await bootstrapChat(auth);
   const identity = bootstrap.identities.find((item) => item.identity_type === 'profile') || bootstrap.identities[0];
@@ -230,7 +225,7 @@ export async function loadInbox(): Promise<{ identityId: string; chats: ChatItem
   }
 
   chatIdentityId = identity.id;
-  void setChatIdentityPresence(auth, identity.id, true).catch(() => undefined);
+  if (announcePresence) void setChatIdentityPresence(auth, identity.id, true).catch(() => undefined);
   const [inbox, categories] = await Promise.all([
     getChatInbox(auth, identity.id, { limit: 100 }),
     listChatCategories(auth, identity.id).catch(() => ({ categories: [] })),
@@ -287,7 +282,7 @@ export async function loadInbox(): Promise<{ identityId: string; chats: ChatItem
         categoryIds: assignedCategories ?? base.categoryIds,
         online: peerPresence ? peerPresence.online : base.online,
         lastSeenAt: peerPresence ? peerPresence.lastSeenAt : base.lastSeenAt,
-        isArchived: archivedPatch !== undefined ? archivedPatch : base.isArchived,
+        isArchived: conversation.is_archived ?? archivedPatch ?? base.isArchived,
       };
     })
     .map((chat) => (protectedIds.has(chat.id) ? lockChatItem(chat) : chat));
@@ -676,7 +671,7 @@ export async function loadCallLogs(): Promise<CallLogItem[]> {
 
 export async function loadCommunities(userId: string): Promise<CommunityItem[]> {
   const rows = await listMyCommunities();
-  return rows.map((row) => ({
+  return rows.filter((row) => row.members.some((member) => member.user_id === userId)).map((row) => ({
     id: row.id,
     name: row.name,
     description: row.description,
@@ -697,7 +692,7 @@ export async function loadCommunities(userId: string): Promise<CommunityItem[]> 
     })),
     posts: row.posts
       .slice()
-      .sort((left, right) => right.created_at.localeCompare(left.created_at))
+      .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id))
       .map((post): CommunityPost => ({
         id: post.id,
         authorId: post.author_id,

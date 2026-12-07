@@ -30,7 +30,7 @@ export interface BusinessItem {
   serviceModalities: string[];
   products: BusinessProduct[];
   services: BusinessService[];
-  publicationStatus?: 'published' | 'paused' | 'archived' | 'suspended';
+  publicationStatus?: 'published' | 'paused' | 'archived' | 'suspended' | 'draft';
   offerType?: 'products' | 'services' | 'mixed';
   logoUrl?: string | null;
   isVerified?: boolean;

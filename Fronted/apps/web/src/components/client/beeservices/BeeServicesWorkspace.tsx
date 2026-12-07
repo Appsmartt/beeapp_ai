@@ -23,6 +23,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  ApiRequestError,
+  getMySubscription,
   getPublicCommercialProductFeed,
   transcribeAssistantAudio,
 } from '@beeapp/api-client';
@@ -161,6 +163,8 @@ export default function BeeServicesWorkspace() {
   const seedRef = useRef('');
   const requestRef = useRef(0);
   const recordingRef = useRef<BrowserRecording | null>(null);
+  const startingVoiceRef = useRef(false);
+  const voiceMountedRef = useRef(false);
   const resultsRef = useRef<HTMLDivElement | null>(null);
 
   const loadFeed = useCallback(async (params: {
@@ -257,20 +261,25 @@ export default function BeeServicesWorkspace() {
     });
   }, [activeSearch, loadFeed, modality, offerType]);
 
-  useEffect(() => () => {
-    recordingRef.current?.cancel();
+  useEffect(() => {
+    voiceMountedRef.current = true;
+    return () => {
+      voiceMountedRef.current = false;
+      recordingRef.current?.cancel();
+    };
   }, []);
 
   const toggleVoice = async () => {
-    if (voiceBusy) return;
+    if (voiceBusy || startingVoiceRef.current) return;
 
     if (listening && recordingRef.current) {
+      const recorder = recordingRef.current;
+      recordingRef.current = null;
       setListening(false);
       setVoiceBusy(true);
       setVoiceNotice('Transcribiendo tu búsqueda…');
       try {
-        const clip = await recordingRef.current.stop();
-        recordingRef.current = null;
+        const clip = await recorder.stop();
         const durationCheck = validateVoiceRecordingDuration(clip.durationMs);
         if (!durationCheck.ok) {
           setVoiceNotice(durationCheck.message);
@@ -293,22 +302,40 @@ export default function BeeServicesWorkspace() {
         window.setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 120);
-      } catch {
-        setVoiceNotice('No fue posible transcribir el audio. Inténtalo de nuevo o escribe tu búsqueda.');
+      } catch (error) {
+        setVoiceNotice(error instanceof ApiRequestError && error.status === 402
+          ? `${error.message} Puedes escribir tu búsqueda.`
+          : 'No fue posible transcribir el audio. Inténtalo de nuevo o escribe tu búsqueda.');
       } finally {
         setVoiceBusy(false);
       }
       return;
     }
 
+    startingVoiceRef.current = true;
     try {
-      setVoiceNotice('Escuchando… Toca nuevamente el micrófono al terminar.');
+      setVoiceNotice('Comprobando si el dictado está disponible…');
+      const subscription = await getMySubscription().catch(() => null);
+      if (!voiceMountedRef.current) return;
+      if (subscription?.entitlements?.transcription === false) {
+        setVoiceNotice('Tu plan actual no incluye la búsqueda por voz. Puedes escribir tu búsqueda.');
+        return;
+      }
       const recorder = await startBrowserRecording();
+      if (!voiceMountedRef.current) {
+        recorder.cancel();
+        return;
+      }
       recordingRef.current = recorder;
       setListening(true);
+      setVoiceNotice('');
     } catch {
-      setVoiceNotice('Permite el acceso al micrófono para dictar tu búsqueda.');
-      setListening(false);
+      if (voiceMountedRef.current) {
+        setVoiceNotice('Permite el acceso al micrófono para dictar tu búsqueda.');
+        setListening(false);
+      }
+    } finally {
+      startingVoiceRef.current = false;
     }
   };
 

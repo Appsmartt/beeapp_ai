@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { useEffect, useRef, useState } from 'react';
 import {
   BellOff,
@@ -22,7 +23,6 @@ import {
   clearChatConversation,
   confirmAssistantAction,
   endCall,
-  getActiveConversationCall,
   getConversationAiAutoReply,
   listAssistantMessages,
   markChatConversationDelivered,
@@ -79,6 +79,8 @@ import ChatMessageContextMenu, { ChatMessageAction } from './ChatMessageContextM
 
 interface ChatConversationProps {
   chat: ChatItem;
+  messageRefresh?: number;
+  initialCall?: { isVideo: boolean; credentials: CallCredentialsResponse };
   onBack: () => void;
   onOpenProfile: () => void;
   onOpenAiSettings?: () => void;
@@ -107,12 +109,14 @@ function formatLastSeenSubtitle(lastSeenAt?: string | null): string {
 
 export default function ChatConversation({
   chat,
+  initialCall,
   onBack,
   onOpenProfile,
   onOpenAiSettings,
   onMuteChanged,
   onNavigateToChat,
   onArchiveChat,
+  messageRefresh,
 }: ChatConversationProps) {
   const isAI = chat.id === ASSISTANT_CHAT_ID || !!chat.isAI;
   const isGroup = chat.isGroup;
@@ -137,11 +141,12 @@ export default function ChatConversation({
   const [activeCall, setActiveCall] = useState<{
     isVideo: boolean;
     credentials: CallCredentialsResponse;
-  } | null>(null);
+  } | null>(initialCall ?? null);
   const [muted, setMuted] = useState(Boolean(chat.isMuted));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const lastReadMessageId = useRef<string>();
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSending, setAiSending] = useState(false);
@@ -173,7 +178,7 @@ export default function ChatConversation({
           setMessages(mapAssistantMessagesToChat(response.messages || []));
         })
         .catch(() => {
-          if (active) setMessages([]);
+          // Keep previously loaded assistant messages if the refresh fails.
         })
         .finally(() => {
           if (active) setAiLoading(false);
@@ -189,12 +194,20 @@ export default function ChatConversation({
       return undefined;
     }
     let active = true;
+    const requestedAt = Date.now();
     loadChatMessages(chat.id, identityId)
       .then((next) => {
         if (!active) return;
-        setMessages(next);
+        setMessages((current) => {
+          const fetchedIds = new Set(next.map((message) => message.id));
+          return [...next, ...current.filter((message) => (
+            !fetchedIds.has(message.id)
+            && (message.id.startsWith('temp-') || Date.parse(message.createdAt ?? '') >= requestedAt)
+          ))];
+        });
         const lastMsg = next[next.length - 1];
-        if (lastMsg?.id) {
+        if (lastMsg?.id && !lastMsg.isUser && lastReadMessageId.current !== lastMsg.id) {
+          lastReadMessageId.current = lastMsg.id;
           void getWebAuth()
             .then(async (auth) => {
               await markChatConversationDelivered(auth, chat.id, {
@@ -210,13 +223,13 @@ export default function ChatConversation({
         }
       })
       .catch(() => {
-        if (active) setMessages([]);
+        // Preserve the conversation while the connection recovers.
       });
 
     return () => {
       active = false;
     };
-  }, [chat.id, chat.postingIdentityId, isAI]);
+  }, [chat.id, chat.postingIdentityId, isAI, messageRefresh]);
 
   const refreshAiAutoReply = () => {
     if (isAI || isGroup || !chat.id) {
@@ -351,7 +364,8 @@ export default function ChatConversation({
         return [...prev, incoming];
       });
 
-      if (!isMine && row.id) {
+      if (!isMine && row.id && lastReadMessageId.current !== row.id) {
+        lastReadMessageId.current = row.id;
         void getWebAuth()
           .then(async (auth) => {
             await markChatConversationDelivered(auth, chat.id, {
@@ -568,7 +582,9 @@ export default function ChatConversation({
       void sendTextChatMessage(chat.id, chat.postingIdentityId, text, replyId)
         .then((saved) => {
           setMessages((prev) =>
-            prev.map((message) =>
+            prev.some((message) => message.id === saved.id)
+              ? prev.filter((message) => message.id !== newMsg.id)
+              : prev.map((message) =>
               message.id === newMsg.id
                 ? { ...saved, replyTo: saved.replyTo || newMsg.replyTo }
                 : message,
@@ -618,18 +634,14 @@ export default function ChatConversation({
     }
     void getWebAuth()
       .then(async (auth) => {
-        const activeExisting = await getActiveConversationCall(auth, chat.id, identityId).catch(() => null);
-        if (activeExisting?.call && activeExisting.call.status === 'ringing') {
-          showToast('Ya hay una llamada en curso en esta conversación.');
-        }
         const credentials = await startCall(auth, chat.id, {
           actor_identity_id: identityId,
           call_type: isVideo ? 'video' : 'voice',
         });
         setActiveCall({ isVideo, credentials });
       })
-      .catch(() => {
-        showToast('No fue posible iniciar la llamada.');
+      .catch((error: unknown) => {
+        showToast(error instanceof Error ? error.message : 'No fue posible iniciar la llamada.');
       });
   };
 
@@ -665,9 +677,9 @@ export default function ChatConversation({
       });
   };
 
-  const clearConversation = () => {
+  const clearConversation = async () => {
     setMenuOpen(false);
-    if (!confirm('¿Vaciar todos los mensajes de este chat?')) return;
+    if (!await confirmAction('¿Vaciar todos los mensajes de este chat?')) return;
     if (isAI) {
       setMessages([]);
       void getWebAuth()
@@ -1131,10 +1143,14 @@ export default function ChatConversation({
 
       {activeCall ? (
         <CallOverlay
-          contactName={chat.name}
+          contactName={chat.name || activeCall.credentials.display_name || 'Buddy AI'}
+          contactAvatarUrl={chat.avatarUrl}
           isVideo={activeCall.isVideo}
           isVerified={isVerified}
+          isCaller={activeCall.credentials.can_end_call}
           agora={activeCall.credentials.agora}
+          callId={activeCall.credentials.call.id}
+          actorIdentityId={chat.postingIdentityId || activeCall.credentials.participant.identity_id}
           onHangUp={hangUpCall}
         />
       ) : null}

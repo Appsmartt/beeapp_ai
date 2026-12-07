@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction, requestText } from '@/components/AppDialogs';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -212,7 +213,7 @@ export default function CustomerRequestDetailView({ requestId }: { requestId: st
 
   const handleCancelRequest = async () => {
     if (!request) return;
-    if (!window.confirm('¿Estás seguro de que deseas cancelar esta solicitud?')) return;
+    if (!await confirmAction('¿Estás seguro de que deseas cancelar esta solicitud?')) return;
     setBusy(true);
     setNotice('');
     try {
@@ -247,7 +248,8 @@ export default function CustomerRequestDetailView({ requestId }: { requestId: st
   };
 
   const handleRejectItemProposal = async (itemId: string) => {
-    const reason = window.prompt('Motivo del rechazo (opcional):') ?? '';
+    const reason = await requestText('Motivo del rechazo (opcional):');
+    if (reason === null) return;
     setBusy(true);
     setNotice('');
     try {
@@ -280,7 +282,7 @@ export default function CustomerRequestDetailView({ requestId }: { requestId: st
   };
 
   const handleWithdrawItem = async (item: CommercialRequestDetailItem) => {
-    if (!window.confirm(`¿Retirar "${item.title}" de tu solicitud?`)) return;
+    if (!await confirmAction(`¿Retirar "${item.title}" de tu solicitud?`)) return;
     setBusy(true);
     setNotice('');
     try {
@@ -350,7 +352,8 @@ export default function CustomerRequestDetailView({ requestId }: { requestId: st
   };
 
   const handleRejectGlobalProposal = async (proposalId: string) => {
-    const reason = window.prompt('Motivo del rechazo (opcional):') ?? '';
+    const reason = await requestText('Motivo del rechazo (opcional):');
+    if (reason === null) return;
     setBusy(true);
     setNotice('');
     try {

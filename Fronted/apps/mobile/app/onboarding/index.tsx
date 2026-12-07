@@ -6,14 +6,12 @@ import {
   } from 'react';
 import {
   ActivityIndicator,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { appAlert } from '../../src/components/feedback/appAlert';
@@ -130,10 +128,10 @@ export default function OnboardingScreen() {
 
   const totalSteps = useMemo(() => {
     const profileSteps = profileRequired ? 1 : 0;
-    const assistantSteps = assistantRequired ? 2 : 0;
+    const assistantSteps = assistantRequired || currentStep !== 'profile' ? 2 : 0;
 
     return Math.max(profileSteps + assistantSteps, 1);
-  }, [assistantRequired, profileRequired]);
+  }, [assistantRequired, currentStep, profileRequired]);
 
   const currentStepNumber = useMemo(() => {
     if (currentStep === 'profile') {
@@ -433,146 +431,145 @@ export default function OnboardingScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.container}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <View style={styles.innerContainer}>
-            <View style={styles.progressHeader}>
-              <TouchableOpacity
-                onPress={handleBack}
-                style={styles.backNavButton}
-              >
-                <Text style={styles.backNavText}>
-                  ← Atrás
-                </Text>
-              </TouchableOpacity>
-
-              <Text style={styles.progressText}>
-                Paso {currentStepNumber} de {totalSteps}
+        <View style={styles.innerContainer}>
+          <View style={styles.progressHeader}>
+            <TouchableOpacity
+              onPress={handleBack}
+              style={styles.backNavButton}
+            >
+              <Text style={styles.backNavText}>
+                ← Atrás
               </Text>
+            </TouchableOpacity>
 
-              <View style={styles.progressTrack}>
-                <View
-                  style={[
-                    styles.progressBar,
-                    {
-                      width: `${Math.round(
-                        (currentStepNumber / totalSteps) * 100,
-                      )}%` as `${number}%`,
-                    },
-                  ]}
-                />
-              </View>
+            <Text style={styles.progressText}>
+              Paso {currentStepNumber} de {totalSteps}
+            </Text>
+
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressBar,
+                  {
+                    width: `${Math.round(
+                      (currentStepNumber / totalSteps) * 100,
+                    )}%` as `${number}%`,
+                  },
+                ]}
+              />
             </View>
+          </View>
 
-            {loadError ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorBannerText}>
-                  {loadError}
+          {loadError ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>
+                {loadError}
+              </Text>
+            </View>
+          ) : null}
+
+          <ScrollView
+            key={currentStep}
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+          >
+            {currentStep === 'profile' ? (
+              <View style={sharedStyles.stepWrapper}>
+                <Text style={sharedStyles.title}>
+                  Vamos a conocerte
                 </Text>
+
+                <Text style={sharedStyles.subtitle}>
+                  Completa esta información para personalizar tu
+                  experiencia.
+                </Text>
+
+                <AboutYouSection
+                  occupation={occupation}
+                  onOccupationChange={(value) => {
+                    setOccupation(value);
+                    clearProfileError('occupation');
+                  }}
+                  location={location}
+                  onLocationChange={(value) => {
+                    setLocation(value);
+                    clearProfileError('location');
+                  }}
+                  occupationError={profileErrors.occupation}
+                  locationError={profileErrors.location}
+                />
               </View>
             ) : null}
 
-            <ScrollView
-              style={styles.scrollView}
-              contentContainerStyle={styles.scrollContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
+            {currentStep === 'assistant' ? (
+              <View style={sharedStyles.stepWrapper}>
+                <Text style={sharedStyles.title}>
+                  Personaliza tu asistente
+                </Text>
+
+                <Text style={sharedStyles.subtitle}>
+                  Buddy AI incluye tu propio asistente inteligente
+                  para automatizar tus tareas diarias.
+                </Text>
+
+                <AssistantSection
+                  assistantName={assistantName}
+                  onAssistantNameChange={(value) => {
+                    setAssistantName(value);
+                    setLoadError('');
+                  }}
+                  tone={tone}
+                  onToneChange={setTone}
+                  previewText={getAssistantPreviewText()}
+                />
+              </View>
+            ) : null}
+
+            {currentStep === 'features' ? (
+              <View style={sharedStyles.stepWrapper}>
+                <Text style={sharedStyles.title}>
+                  Todo lo que puedes hacer aquí
+                </Text>
+
+                <Text style={sharedStyles.subtitle}>
+                  Familiarízate con las herramientas que potenciarán
+                  tu productividad.
+                </Text>
+
+                <FeaturesSection />
+              </View>
+            ) : null}
+          </ScrollView>
+
+          <View style={styles.footerRow}>
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                (isSavingProfile || isSavingAssistant) &&
+                  styles.primaryButtonDisabled,
+              ]}
+              activeOpacity={0.8}
+              disabled={
+                isSavingProfile || isSavingAssistant
+              }
+              onPress={handleNext}
             >
-              {currentStep === 'profile' ? (
-                <View style={sharedStyles.stepWrapper}>
-                  <Text style={sharedStyles.title}>
-                    Vamos a conocerte
-                  </Text>
-
-                  <Text style={sharedStyles.subtitle}>
-                    Completa esta información para personalizar tu
-                    experiencia.
-                  </Text>
-
-                  <AboutYouSection
-                    occupation={occupation}
-                    onOccupationChange={(value) => {
-                      setOccupation(value);
-                      clearProfileError('occupation');
-                    }}
-                    location={location}
-                    onLocationChange={(value) => {
-                      setLocation(value);
-                      clearProfileError('location');
-                    }}
-                    occupationError={profileErrors.occupation}
-                    locationError={profileErrors.location}
-                  />
-                </View>
-              ) : null}
-
-              {currentStep === 'assistant' ? (
-                <View style={sharedStyles.stepWrapper}>
-                  <Text style={sharedStyles.title}>
-                    Personaliza tu asistente
-                  </Text>
-
-                  <Text style={sharedStyles.subtitle}>
-                    Buddy AI incluye tu propio asistente inteligente
-                    para automatizar tus tareas diarias.
-                  </Text>
-
-                  <AssistantSection
-                    assistantName={assistantName}
-                    onAssistantNameChange={(value) => {
-                      setAssistantName(value);
-                      setLoadError('');
-                    }}
-                    tone={tone}
-                    onToneChange={setTone}
-                    previewText={getAssistantPreviewText()}
-                  />
-                </View>
-              ) : null}
-
-              {currentStep === 'features' ? (
-                <View style={sharedStyles.stepWrapper}>
-                  <Text style={sharedStyles.title}>
-                    Todo lo que puedes hacer aquí
-                  </Text>
-
-                  <Text style={sharedStyles.subtitle}>
-                    Familiarízate con las herramientas que potenciarán
-                    tu productividad.
-                  </Text>
-
-                  <FeaturesSection />
-                </View>
-              ) : null}
-            </ScrollView>
-
-            <View style={styles.footerRow}>
-              <TouchableOpacity
-                style={[
-                  styles.primaryButton,
-                  (isSavingProfile || isSavingAssistant) &&
-                    styles.primaryButtonDisabled,
-                ]}
-                activeOpacity={0.8}
-                disabled={
-                  isSavingProfile || isSavingAssistant
-                }
-                onPress={handleNext}
-              >
-                {isSavingProfile || isSavingAssistant ? (
-                  <ActivityIndicator
-                    color={colors.neutral.white}
-                  />
-                ) : (
-                  <Text style={styles.primaryButtonText}>
-                    {currentStep === 'features'
-                      ? 'Comenzar'
-                      : 'Continuar'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
+              {isSavingProfile || isSavingAssistant ? (
+                <ActivityIndicator
+                  color={colors.neutral.white}
+                />
+              ) : (
+                <Text style={styles.primaryButtonText}>
+                  {currentStep === 'features'
+                    ? 'Comenzar'
+                    : 'Continuar'}
+                </Text>
+              )}
+            </TouchableOpacity>
           </View>
-        </TouchableWithoutFeedback>
+        </View>
       </KeyboardAvoidingView>
     </ScreenSafeArea>
   );

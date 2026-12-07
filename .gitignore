@@ -57,3 +57,4 @@ __pycache__/
 # Keep local session data, response dumps and backups out of the repository and build uploads.
 /.beeapp-backups/
 **/*.bak*
+.qr-auth-edit-*/

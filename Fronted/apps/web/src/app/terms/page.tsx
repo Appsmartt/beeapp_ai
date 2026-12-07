@@ -10,7 +10,7 @@ export default function TermsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void loadLegalContent()
+    void loadLegalContent({ fresh: true })
       .then((content) => setTerms(content.terms))
       .finally(() => setLoading(false));
   }, []);

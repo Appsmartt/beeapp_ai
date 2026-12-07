@@ -13,6 +13,8 @@ import {
   type RegistrationCountry,
   type SupportFaqItem,
 } from '@beeapp/api-client';
+import { publishedPrivacy } from './publishedPrivacy';
+import { publishedTerms } from './publishedTerms';
 
 export type { RegistrationCountry, SupportFaqItem, CalendarReminderOption, LandingHero, NoteCategoryPalette };
 
@@ -24,6 +26,14 @@ let communityLabelsPromise: Promise<string[]> | null = null;
 let reminderPromise: Promise<CalendarReminderOption[]> | null = null;
 let heroPromise: Promise<LandingHero | null> | null = null;
 let mobileUrlPromise: Promise<string> | null = null;
+
+function resolveLegalDocument(value: string, title: string, fallback: string): string {
+  const text = value.trim();
+  const placeholder = `${title} de Buddy AI. Consulte el panel de administración para el texto completo.`;
+  return text && text.replace(/\s+/g, ' ').toLowerCase() !== placeholder.toLowerCase()
+    ? text
+    : fallback;
+}
 
 export function loadRegistrationCountries(): Promise<RegistrationCountry[]> {
   if (!countriesPromise) {
@@ -51,7 +61,12 @@ export function loadLegalContent(options?: { fresh?: boolean }) {
     legalPromise = null;
   }
   if (!legalPromise) {
-    legalPromise = getLegalContent().catch(() => ({ terms: '', privacy: '' }));
+    legalPromise = getLegalContent()
+      .then(({ terms, privacy }) => ({
+        terms: resolveLegalDocument(terms, 'Términos y condiciones', publishedTerms),
+        privacy: resolveLegalDocument(privacy, 'Política de privacidad', publishedPrivacy),
+      }))
+      .catch(() => ({ terms: publishedTerms, privacy: publishedPrivacy }));
   }
   return legalPromise;
 }

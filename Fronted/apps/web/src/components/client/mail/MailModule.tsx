@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   useCallback,
   useEffect,
@@ -566,10 +567,10 @@ export default function MailModule({
     showSyncFeedback,
   ]);
 
-  const handleTrash = useCallback((
+  const handleTrash = useCallback(async (
     messageId: string,
   ) => {
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       '¿Mover este correo a la papelera?',
     );
 

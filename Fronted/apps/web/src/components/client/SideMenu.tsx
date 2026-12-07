@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   useEffect,
   useState,
@@ -245,7 +246,10 @@ export default function SideMenu({
   };
 
   const handleLogout = async () => {
-    const confirmed = window.confirm('¿Estás seguro de que deseas cerrar sesión?');
+    const confirmed = await confirmAction('¿Estás seguro de que deseas cerrar sesión?', {
+      title: 'Cerrar sesión',
+      confirmLabel: 'Cerrar sesión',
+    });
     if (!confirmed) {
       return;
     }

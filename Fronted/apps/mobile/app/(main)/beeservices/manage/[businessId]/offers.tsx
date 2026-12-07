@@ -50,6 +50,7 @@ import {
 } from '@beeapp/api-client';
 import type {
   CommercialCatalog,
+  CommercialCategory,
   CommercialModality,
   CommercialOfferKind,
   CommercialOfferType,
@@ -82,6 +83,7 @@ import {
   loadOwnedCommercialCatalogs,
   loadOwnedCommercialOffers,
   loadOwnedCommercialProfile,
+  loadPublicCommercialCategories,
 } from '../../../../../src/services/commercialService';
 import {
   ensureCommercialOfferImageCount,
@@ -99,6 +101,8 @@ import {
 type OfferEditorState = {
   catalogId: string;
   offerKind: CommercialOfferKind;
+  categoryId: string;
+  categoryItemId: string;
   title: string;
   description: string;
   pricingStrategy: CommercialPricingStrategy;
@@ -267,6 +271,8 @@ function createOfferEditor(
   return {
     catalogId,
     offerKind,
+    categoryId: '',
+    categoryItemId: '',
     title: '',
     description: '',
     pricingStrategy: 'fixed',
@@ -452,6 +458,8 @@ export default function BuddyServicesManageOffersScreen() {
   const [businessOfferType, setBusinessOfferType] = useState<
     CommercialOfferType
   >('mixed');
+  const [allCategories, setAllCategories] = useState<CommercialCategory[]>([]);
+  const [businessCategoryIds, setBusinessCategoryIds] = useState<string[]>([]);
   const [enabledModalities, setEnabledModalities] = useState<
     CommercialModality[]
   >([]);
@@ -545,6 +553,7 @@ export default function BuddyServicesManageOffersScreen() {
         catalogsResponse,
         offersResponse,
         profileResponse,
+        categoriesResponse,
       ] = await Promise.all([
         loadOwnedCommercialCatalogs(
           businessId,
@@ -559,6 +568,7 @@ export default function BuddyServicesManageOffersScreen() {
           },
         ),
         loadOwnedCommercialProfile(businessId),
+        loadPublicCommercialCategories({ limit: 500 }).catch(() => ({ categories: [] })),
       ]);
 
       const activeProfileModalities = profileResponse.profile.modalities
@@ -570,6 +580,8 @@ export default function BuddyServicesManageOffersScreen() {
       );
 
       setBusinessOfferType(profileResponse.profile.offer_type || 'mixed');
+      setBusinessCategoryIds(profileResponse.profile.category_ids ?? []);
+      setAllCategories(categoriesResponse.categories ?? []);
       setCatalogs(
         catalogIdParam
           ? activeCatalogs.filter((catalog) => catalog.id === catalogIdParam)
@@ -875,6 +887,22 @@ export default function BuddyServicesManageOffersScreen() {
       return;
     }
 
+    const expectedType = editor.offerKind === 'service' ? 'services' : 'products';
+    const matchingParents = allCategories.filter(
+      (cat) => !cat.parent_id && cat.offer_type === expectedType,
+    );
+    if (matchingParents.length > 0 && !editor.categoryId) {
+      setEditorError(`Selecciona una categoría para ${itemNoun}.`);
+      return;
+    }
+    const matchingItems = allCategories.filter(
+      (cat) => cat.parent_id === editor.categoryId,
+    );
+    if (matchingItems.length > 0 && !editor.categoryItemId) {
+      setEditorError(`Selecciona un ítem para ${itemNoun}.`);
+      return;
+    }
+
     if (
       requiresAmount
       && (
@@ -1012,6 +1040,8 @@ export default function BuddyServicesManageOffersScreen() {
         {
           catalog_id: targetCatalogId,
           offer_kind: editor.offerKind,
+          category_id: editor.categoryId || null,
+          category_item_id: editor.categoryItemId || null,
           title: normalizedTitle,
           description: normalizedDescription,
           pricing_strategy: editor.pricingStrategy,
@@ -2074,6 +2104,8 @@ export default function BuddyServicesManageOffersScreen() {
                                 ? {
                                   ...currentEditor,
                                   offerKind: option.value,
+                                  categoryId: '',
+                                  categoryItemId: '',
                                   durationMinutes: '',
                                   requiresBooking: false,
                                   stockQuantity: '',
@@ -2116,6 +2148,133 @@ export default function BuddyServicesManageOffersScreen() {
                   </View>
                 </>
               ) : null}
+
+              {/* CATEGORÍA E ÍTEM */}
+              {(() => {
+                const expectedType = editor?.offerKind === 'service' ? 'services' : 'products';
+                const parentCats = allCategories
+                  .filter((cat) => !cat.parent_id && cat.offer_type === expectedType)
+                  .sort((a, b) => {
+                    const aOwned = businessCategoryIds.includes(a.id) ? 0 : 1;
+                    const bOwned = businessCategoryIds.includes(b.id) ? 0 : 1;
+                    if (aOwned !== bOwned) return aOwned - bOwned;
+                    return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+                  });
+                const childItems = editor?.categoryId
+                  ? allCategories.filter((cat) => cat.parent_id === editor.categoryId)
+                  : [];
+
+                return (
+                  <View
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E7DDF2',
+                      borderRadius: 18,
+                      borderWidth: 1,
+                      marginTop: 14,
+                      padding: 15,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: '#2D1A47',
+                        fontSize: 13,
+                        fontWeight: '800',
+                      }}
+                    >
+                      Categoría *
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                      {parentCats.map((cat) => {
+                        const isSelected = editor?.categoryId === cat.id;
+                        return (
+                          <TouchableOpacity
+                            key={cat.id}
+                            activeOpacity={0.82}
+                            disabled={isSaving}
+                            onPress={() => {
+                              setEditor((curr) => (
+                                curr
+                                  ? { ...curr, categoryId: cat.id, categoryItemId: '' }
+                                  : curr
+                              ));
+                              setEditorError(null);
+                            }}
+                            style={{
+                              backgroundColor: isSelected ? '#7427D5' : '#F8F5FC',
+                              borderColor: isSelected ? '#7427D5' : '#DCCBEE',
+                              borderRadius: 99,
+                              borderWidth: 1,
+                              paddingHorizontal: 12,
+                              paddingVertical: 7,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: isSelected ? '#FFFFFF' : '#4E3B68',
+                                fontSize: 12,
+                                fontWeight: '700',
+                              }}
+                            >
+                              {cat.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    {editor?.categoryId && childItems.length > 0 ? (
+                      <View style={{ marginTop: 14 }}>
+                        <Text
+                          style={{
+                            color: '#2D1A47',
+                            fontSize: 13,
+                            fontWeight: '800',
+                          }}
+                        >
+                          Ítem *
+                        </Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                          {childItems.map((item) => {
+                            const isSelected = editor.categoryItemId === item.id;
+                            return (
+                              <TouchableOpacity
+                                key={item.id}
+                                activeOpacity={0.82}
+                                disabled={isSaving}
+                                onPress={() => {
+                                  setEditor((curr) => (
+                                    curr ? { ...curr, categoryItemId: item.id } : curr
+                                  ));
+                                  setEditorError(null);
+                                }}
+                                style={{
+                                  backgroundColor: isSelected ? '#6025D2' : '#FFFFFF',
+                                  borderColor: isSelected ? '#6025D2' : '#DCCBEE',
+                                  borderRadius: 99,
+                                  borderWidth: 1,
+                                  paddingHorizontal: 11,
+                                  paddingVertical: 7,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: isSelected ? '#FFFFFF' : '#4E3B68',
+                                    fontSize: 12,
+                                    fontWeight: '700',
+                                  }}
+                                >
+                                  {item.name}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })()}
 
               {/* SECCIÓN 1: IMÁGENES */}
               <View

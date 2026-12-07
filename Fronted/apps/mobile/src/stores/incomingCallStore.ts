@@ -6,7 +6,10 @@ export interface IncomingCall {
   callType: IncomingCallType;
   callerIdentityId: string;
   callerName: string;
+  callerAvatarUrl?: string | null;
   receivedAt: number;
+  expiresAt: number;
+  nativeTicket?: string;
 }
 
 let incomingCall: IncomingCall | null = null;

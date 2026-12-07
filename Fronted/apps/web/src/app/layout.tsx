@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
+import AppDialogs from "@/components/AppDialogs";
 import {
   AUTH_HINT_COOKIE_NAME,
   parseAuthHintCookie,
@@ -30,6 +31,7 @@ export default function RootLayout({
     <html lang="es">
       <body className="antialiased">
         <AuthProvider initialProfile={initialProfile}>{children}</AuthProvider>
+        <AppDialogs />
       </body>
     </html>
   );

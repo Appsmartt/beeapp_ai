@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Image from 'next/image';
 import { ChevronDown, Search } from 'lucide-react';
 
 export interface Country {
@@ -17,6 +18,23 @@ interface CountrySelectorProps {
   /** Integrado en fila de teléfono (sin borde propio). */
   variant?: 'default' | 'inline';
   disabled?: boolean;
+}
+
+function CountryFlag({ code }: { code: string }) {
+  const [failed, setFailed] = useState(false);
+  const countryCode = /^[a-z]{2}$/i.test(code) && !failed ? code.toLowerCase() : 'xx';
+
+  return (
+    <Image
+      src={`/flags/${countryCode}.svg`}
+      alt=""
+      width={20}
+      height={15}
+      unoptimized
+      onError={() => setFailed(true)}
+      className="h-[15px] w-5 shrink-0 rounded-sm object-contain"
+    />
+  );
 }
 
 export default function CountrySelector({
@@ -55,6 +73,8 @@ export default function CountrySelector({
       <button
         type="button"
         disabled={disabled}
+        aria-label={`${current.name} (${current.dialCode})`}
+        aria-expanded={open}
         onClick={() => {
           setOpen((prev) => !prev);
           setSearch('');
@@ -65,7 +85,7 @@ export default function CountrySelector({
             : 'flex h-10 w-full items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60'
         }
       >
-        <span className="text-lg leading-none">{current.flag}</span>
+        <CountryFlag key={current.code} code={current.code} />
         {isInline ? (
           <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-neutral-800">
             <span className="sm:hidden">{current.dialCode}</span>
@@ -114,7 +134,7 @@ export default function CountrySelector({
                       c.code === current.code ? 'bg-brand-primary/5' : ''
                     }`}
                   >
-                    <span className="text-lg">{c.flag}</span>
+                    <CountryFlag code={c.code} />
                     <span className="text-xs font-medium text-neutral-800">{c.name}</span>
                     <span className="text-xs text-neutral-500 ml-auto">{c.dialCode}</span>
                   </button>

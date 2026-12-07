@@ -39,7 +39,9 @@ import SignOutConfirmModal from '../security/SignOutConfirmModal';
 import CachedImage from '../CachedImage';
 import {
   getAuthSession,
+  getValidAuthSession,
   getSessionCredentials,
+  saveVerifiedMobileSession,
   signOutCurrentDevice,
 } from '../../services/authSession';
 import {
@@ -231,15 +233,44 @@ export default function HomeSideMenu({
 
     const loadCurrentUserProfile = async () => {
       try {
-        const authSession = await getAuthSession();
+        const authSession = await getValidAuthSession();
 
         if (!authSession) {
           throw new Error('No active session was found.');
         }
 
-        const credentials = getSessionCredentials(
-          authSession,
-        );
+        if (!isMounted) return;
+
+        // Keep account details visible while the remote profile loads.
+        const user = authSession.user;
+        const firstName = 'first_name' in user && typeof user.first_name === 'string'
+          ? user.first_name
+          : undefined;
+        const lastName = 'last_name' in user && typeof user.last_name === 'string'
+          ? user.last_name
+          : undefined;
+        const email = user.email ?? '';
+        const initials = getUserInitials(firstName, lastName);
+        const fallback = {
+          ...INITIAL_USER_PROFILE,
+          name: firstName?.trim() || lastName?.trim()
+            ? getFullName(firstName, lastName)
+            : email || 'Mi perfil',
+          email,
+          initials: initials === '?' ? email.charAt(0).toUpperCase() || '?' : initials,
+        };
+        const snapshot = await readSideMenuProfileSnapshot();
+        if (!isMounted) return;
+        if (!snapshot) {
+          setUserProfile((current) => current.name === INITIAL_USER_PROFILE.name ? fallback : current);
+        }
+
+        const profileSession = authSession.deviceSessionId
+          ? authSession
+          : await saveVerifiedMobileSession(authSession);
+        if (!isMounted) return;
+
+        const credentials = getSessionCredentials(profileSession);
 
         const response = await getCurrentProfile(
           credentials,
@@ -308,7 +339,7 @@ export default function HomeSideMenu({
           current.avatarFileId || current.name !== INITIAL_USER_PROFILE.name
             ? current
             : {
-                name: 'No fue posible cargar el perfil',
+                name: 'Mi perfil',
                 email: '',
                 initials: '?',
                 avatarFileId: null,

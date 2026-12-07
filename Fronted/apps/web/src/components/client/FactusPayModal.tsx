@@ -11,9 +11,14 @@ import {
   Loader2,
   QrCode,
   RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { checkBillingStatus, type BillingCheckout } from '@beeapp/api-client';
+import {
+  checkBillingStatus,
+  simulateSandboxBillingPayment,
+  type BillingCheckout,
+} from '@beeapp/api-client';
 
 interface FactusPayModalProps {
   checkout: BillingCheckout | null;
@@ -56,6 +61,7 @@ export default function FactusPayModal({
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const [copiedField, setCopiedField] = useState<'key' | 'amount' | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [renewing, setRenewing] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -205,6 +211,28 @@ export default function FactusPayModal({
       setError(renewError instanceof Error ? renewError.message : 'No se pudo renovar el código QR.');
     } finally {
       setRenewing(false);
+    }
+  };
+
+  const handleSimulateSandbox = async () => {
+    if (!checkout || !checkout.sandbox || simulating || status === 'paid') return;
+    setSimulating(true);
+    setError('');
+    setFeedback('');
+    try {
+      const result = await simulateSandboxBillingPayment(checkout.reference);
+      if (result.status === 'paid' || result.activated) {
+        paidNotifiedRef.current = checkout.reference;
+        setStatus('paid');
+        setFeedback('¡Pago simulado aprobado! Tu plan ya quedó activo.');
+        await onPaid();
+      } else {
+        setFeedback('No fue posible completar la simulación del pago.');
+      }
+    } catch (simError) {
+      setError(simError instanceof Error ? simError.message : 'No se pudo simular el pago en Sandbox.');
+    } finally {
+      setSimulating(false);
     }
   };
 
@@ -372,10 +400,27 @@ export default function FactusPayModal({
                 </div>
               ) : null}
 
+              {checkout.sandbox && status === 'ready' && !expired ? (
+                <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/90 p-3">
+                  <p className="text-[11px] font-semibold leading-relaxed text-amber-900">
+                    Modo pruebas (Sandbox): este QR pertenece al entorno de pruebas de Factus Pay. Puedes simular la aprobación del pago aquí para probar la activación del plan.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={simulating || verifying || renewing}
+                    onClick={() => void handleSimulateSandbox()}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    {simulating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    {simulating ? 'Simulando pago…' : 'Simular pago aprobado (Sandbox)'}
+                  </button>
+                </div>
+              ) : null}
+
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={verifying || renewing}
+                  disabled={verifying || renewing || simulating}
                   onClick={() => void verifyNow(true)}
                   className="flex min-w-[160px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#7427D5] px-3 py-2.5 text-xs font-extrabold text-white hover:bg-[#5E1ABF] disabled:opacity-50"
                 >
@@ -385,7 +430,7 @@ export default function FactusPayModal({
                 {expired || status === 'failed' ? (
                   <button
                     type="button"
-                    disabled={renewing}
+                    disabled={renewing || simulating}
                     onClick={() => void handleRenew()}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#D8C2EE] bg-white px-3.5 py-2.5 text-xs font-bold text-[#5E1ABF] hover:bg-[#F6EAFE] disabled:opacity-50 sm:flex-initial"
                   >

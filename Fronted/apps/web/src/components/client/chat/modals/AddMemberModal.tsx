@@ -10,7 +10,8 @@ import { getWebAuth, loadContacts } from '@/lib/client/liveData';
 interface AddMemberModalProps {
   visible: boolean;
   memberIds: string[];
-  onAdd: (members: GroupMember[]) => void;
+  onAdd: (members: GroupMember[]) => void | Promise<void>;
+  registeredOnly?: boolean;
   onClose: () => void;
 }
 
@@ -22,6 +23,7 @@ export default function AddMemberModal({
   visible,
   memberIds,
   onAdd,
+  registeredOnly = false,
   onClose,
 }: AddMemberModalProps) {
   const [query, setQuery] = useState('');
@@ -29,11 +31,14 @@ export default function AddMemberModal({
   const [contacts, setContacts] = useState<Candidate[]>([]);
   const [remoteUsers, setRemoteUsers] = useState<Candidate[]>([]);
   const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (visible) {
       setQuery('');
       setSelectedIds([]);
+      setError('');
       loadContacts().then(setContacts).catch(() => setContacts([]));
     }
   }, [visible]);
@@ -85,9 +90,18 @@ export default function AddMemberModal({
   const available = useMemo(() => {
     const map = new Map<string, Candidate>();
     for (const c of contacts) {
-      map.set(c.id, c);
+      if (!registeredOnly || c.linkedUserId) {
+        map.set(registeredOnly ? c.linkedUserId! : c.id, {
+          ...c,
+          recipientIdentityId: c.linkedUserId ?? undefined,
+        });
+      }
     }
     for (const r of remoteUsers) {
+      if (registeredOnly) {
+        map.set(r.id, r);
+        continue;
+      }
       if (!Array.from(map.values()).some((item) => item.name.toLowerCase() === r.name.toLowerCase())) {
         map.set(r.id, r);
       } else {
@@ -105,7 +119,7 @@ export default function AddMemberModal({
         !memberIds.includes(contact.recipientIdentityId || '') &&
         (text === '' || contact.name.toLowerCase().includes(text) || contact.profession.toLowerCase().includes(text)),
     );
-  }, [contacts, memberIds, query, remoteUsers]);
+  }, [contacts, memberIds, query, registeredOnly, remoteUsers]);
 
   if (!visible) return null;
 
@@ -113,26 +127,34 @@ export default function AddMemberModal({
     setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   };
 
-  const handleAdd = () => {
-    const newMembers: GroupMember[] = available
-      .filter((c) => selectedIds.includes(c.id))
-      .map((c) => ({
+  const selectedAvailable = available.filter((c) => selectedIds.includes(registeredOnly ? c.recipientIdentityId ?? c.id : c.id));
+  const handleAdd = async () => {
+    if (saving || !selectedAvailable.length) return;
+    const newMembers: GroupMember[] = selectedAvailable.map((c) => ({
         id: c.recipientIdentityId || c.id,
         name: c.name,
         role: 'member',
         initials: contactInitials(c.name),
         color: '#EBF5FF',
       }));
-    onAdd(newMembers);
+    setSaving(true);
+    setError('');
+    try {
+      await onAdd(newMembers);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No fue posible enviar las invitaciones.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-xl" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/60 backdrop-blur-xl" onClick={saving ? undefined : onClose} />
       <div className="relative z-50 flex max-h-[80vh] w-full max-w-md flex-col space-y-4 rounded-3xl bg-white p-6 shadow-xl">
         <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-          <h2 className="text-base font-semibold text-neutral-900">Agregar miembro</h2>
-          <button type="button" onClick={onClose} className="p-1 text-neutral-400 hover:text-neutral-900">
+          <h2 className="text-base font-semibold text-neutral-900">{registeredOnly ? 'Invitar a la comunidad' : 'Agregar miembro'}</h2>
+          <button type="button" onClick={onClose} disabled={saving} className="p-1 text-neutral-400 hover:text-neutral-900">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -156,13 +178,14 @@ export default function AddMemberModal({
             </p>
           ) : (
             available.map((contact) => {
-              const isSelected = selectedIds.includes(contact.id);
+              const candidateId = registeredOnly ? contact.recipientIdentityId ?? contact.id : contact.id;
+              const isSelected = selectedIds.includes(candidateId);
               const initials = contactInitials(contact.name);
 
               return (
                 <div
-                  key={contact.id}
-                  onClick={() => toggle(contact.id)}
+                  key={candidateId}
+                  onClick={() => { if (!saving) toggle(candidateId); }}
                   className="flex cursor-pointer items-center justify-between rounded-xl px-2 py-3 transition-colors hover:bg-neutral-50"
                 >
                   <div className="flex min-w-0 items-center gap-3">
@@ -184,13 +207,14 @@ export default function AddMemberModal({
           )}
         </div>
 
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <button
           type="button"
-          disabled={selectedIds.length === 0}
-          onClick={handleAdd}
+          disabled={saving || selectedAvailable.length === 0}
+          onClick={() => void handleAdd()}
           className="h-12 w-full rounded-xl bg-brand-primary text-sm font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50"
         >
-          {selectedIds.length > 0 ? `Invitar (${selectedIds.length})` : 'Invitar'}
+          {saving ? 'Enviando…' : selectedAvailable.length > 0 ? `Invitar (${selectedAvailable.length})` : 'Invitar'}
         </button>
       </div>
     </div>

@@ -28,6 +28,8 @@ interface WriteBarProps {
   onSendAttachment: (type: ChatAttachmentActionType) => void;
   value?: string;
   onChangeText?: (text: string) => void;
+  clearOnSend?: boolean;
+  placeholder?: string;
   /** Solo texto (chat del asistente IA). */
   variant?: 'default' | 'assistant';
   disabled?: boolean;
@@ -42,6 +44,8 @@ export default function WriteBar({
   onSendAttachment,
   value,
   onChangeText,
+  clearOnSend = true,
+  placeholder,
   variant = 'default',
   disabled = false,
   disabledReason,
@@ -97,7 +101,7 @@ export default function WriteBar({
     if (e) e.preventDefault();
     if (disabled || !text.trim()) return;
     onSendMessage(text.trim());
-    setText('');
+    if (clearOnSend) setText('');
   };
 
   const handleStartRecord = async () => {
@@ -326,9 +330,9 @@ export default function WriteBar({
               placeholder={
                 dictating
                   ? 'Escuchando...'
-                  : isAssistant
+                  : placeholder ?? (isAssistant
                     ? 'Pídele algo al asistente...'
-                    : 'Escribe un mensaje...'
+                    : 'Escribe un mensaje...')
               }
               value={text}
               disabled={disabled || dictating}

@@ -65,9 +65,10 @@ export default function CreateBusinessForm({
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Categories (up to 5)
+  // Categories (up to 5) & items
   const [availableCategories, setAvailableCategories] = useState<CommercialCategory[]>([]);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
+  const [selectedCategoryItemIds, setSelectedCategoryItemIds] = useState<string[]>([]);
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [newCategoryNames, setNewCategoryNames] = useState<string[]>([]);
   const [customActivityText, setCustomActivityText] = useState('');
@@ -132,8 +133,8 @@ export default function CreateBusinessForm({
     getWebAuth()
       .then((auth) =>
         getPublicCommercialCategories(auth, {
-          offer_type: offerType,
-          limit: 60,
+          ...(offerType === 'mixed' ? {} : { offer_type: offerType }),
+          limit: 500,
         }),
       )
       .then((res) => {
@@ -144,6 +145,16 @@ export default function CreateBusinessForm({
       active = false;
     };
   }, [offerType]);
+
+  const parentCategories = availableCategories.filter((c) => !c.parent_id);
+  const itemsByParentId = availableCategories.reduce<Record<string, CommercialCategory[]>>((acc, cat) => {
+    if (!cat.parent_id) return acc;
+    if (!acc[cat.parent_id]) acc[cat.parent_id] = [];
+    acc[cat.parent_id].push(cat);
+    return acc;
+  }, {});
+  const selectedParentsWithItems = parentCategories
+    .filter((cat) => selectedCategoryIds.includes(cat.id) && (itemsByParentId[cat.id]?.length ?? 0) > 0);
 
   const handleLogoChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -168,10 +179,20 @@ export default function CreateBusinessForm({
 
   const toggleCategory = (catId: string) => {
     setSelectedCategoryIds((prev) => {
-      if (prev.includes(catId)) return prev.filter((id) => id !== catId);
+      if (prev.includes(catId)) {
+        const childIds = new Set((itemsByParentId[catId] || []).map((item) => item.id));
+        setSelectedCategoryItemIds((currItems) => currItems.filter((id) => !childIds.has(id)));
+        return prev.filter((id) => id !== catId);
+      }
       if (prev.length + newCategoryNames.length >= 5) return prev;
       return [...prev, catId];
     });
+  };
+
+  const toggleCategoryItem = (itemId: string) => {
+    setSelectedCategoryItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId],
+    );
   };
 
   const addCustomCategory = () => {
@@ -195,6 +216,14 @@ export default function CreateBusinessForm({
     const resolvedCity = customCity.trim() || city.trim();
     if (!name.trim() || !resolvedCity) {
       setError('Ingresa el nombre y la ciudad del negocio.');
+      return;
+    }
+    if (selectedCategoryIds.length === 0 && newCategoryNames.length === 0) {
+      setError('Selecciona al menos una categoría para tu negocio.');
+      return;
+    }
+    if (selectedParentsWithItems.length > 0 && selectedCategoryItemIds.length === 0) {
+      setError('Selecciona al menos un ítem dentro de las categorías elegidas.');
       return;
     }
     if (modalities.length === 0) {
@@ -232,6 +261,7 @@ export default function CreateBusinessForm({
         is_email_public: isEmailPublic,
         logo_file_id: logoFileId,
         category_ids: selectedCategoryIds.length > 0 ? selectedCategoryIds : undefined,
+        category_item_ids: selectedCategoryItemIds.length > 0 ? selectedCategoryItemIds : undefined,
         new_category_names: newCategoryNames.length > 0 ? newCategoryNames : undefined,
         custom_activity_text:
           customActivityText.trim()
@@ -245,8 +275,19 @@ export default function CreateBusinessForm({
       const businessId = created.profile.id;
 
       if (createInitialOffer && initialOfferTitle.trim()) {
+        const expectedType = initialOfferKind === 'service' ? 'services' : 'products';
+        const matchedParent = parentCategories.find(
+          (cat) => selectedCategoryIds.includes(cat.id) && cat.offer_type === expectedType,
+        ) ?? parentCategories.find((cat) => selectedCategoryIds.includes(cat.id)) ?? null;
+        const matchedChildren = matchedParent ? new Set((itemsByParentId[matchedParent.id] || []).map((i) => i.id)) : new Set<string>();
+        const matchedItemId = selectedCategoryItemIds.find((id) => matchedChildren.has(id))
+          ?? selectedCategoryItemIds[0]
+          ?? null;
+
         await createOwnedCommercialOffer(auth, businessId, {
           offer_kind: initialOfferKind,
+          category_id: matchedParent?.id ?? null,
+          category_item_id: matchedItemId,
           title: initialOfferTitle.trim(),
           pricing_strategy: initialOfferPrice.trim() ? 'fixed' : 'to_be_confirmed',
           base_price_amount: initialOfferPrice.trim() ? Number(initialOfferPrice) : null,
@@ -361,9 +402,9 @@ export default function CreateBusinessForm({
           </span>
         </div>
 
-        {availableCategories.length > 0 ? (
-          <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-            {availableCategories.map((cat) => {
+        {parentCategories.length > 0 ? (
+          <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+            {parentCategories.map((cat) => {
               const active = selectedCategoryIds.includes(cat.id);
               return (
                 <button
@@ -381,6 +422,39 @@ export default function CreateBusinessForm({
                 </button>
               );
             })}
+          </div>
+        ) : null}
+
+        {selectedParentsWithItems.length > 0 ? (
+          <div className="space-y-2 border-t border-neutral-200 pt-2.5">
+            <label className="block text-xs font-semibold text-neutral-700">
+              Ítems del negocio *
+            </label>
+            {selectedParentsWithItems.map((parent) => (
+              <div key={parent.id} className="space-y-1">
+                <span className="text-[11px] font-semibold text-neutral-500">{parent.name}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(itemsByParentId[parent.id] || []).map((item) => {
+                    const active = selectedCategoryItemIds.includes(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => toggleCategoryItem(item.id)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? 'bg-[#6025D2] text-white'
+                            : 'border border-neutral-200 bg-white text-neutral-700 hover:border-[#6025D2]'
+                        }`}
+                      >
+                        {active ? <Check className="h-3 w-3" /> : null}
+                        <span>{item.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         ) : null}
 

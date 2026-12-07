@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -436,7 +437,7 @@ export function PublicResults({ query }: { query: string }) {
             className={fieldClass}
           >
             <option value="">Categoría: Todas</option>
-            {categories.map((cat) => (
+            {categories.filter((cat) => !cat.parent_id).map((cat) => (
               <option key={cat.id} value={cat.id}>
                 {cat.name}
               </option>
@@ -692,7 +693,7 @@ export function PublicProfile({ profileId }: { profileId: string }) {
     }
   };
 
-  const handleAddToCart = (offer: CommercialPublicOffer) => {
+  const handleAddToCart = async (offer: CommercialPublicOffer) => {
     if (!profile) return;
     const currentCart = readBusinessCart();
     if (
@@ -700,7 +701,7 @@ export function PublicProfile({ profileId }: { profileId: string }) {
       && currentCart.profileId !== profile.id
       && currentCart.lines.length > 0
     ) {
-      const confirmed = window.confirm(
+      const confirmed = await confirmAction(
         `Tu carrito actual tiene productos de "${currentCart.profileName}". ¿Deseas vaciarlo y agregar "${offer.title}" de "${profile.display_name}"?`,
       );
       if (!confirmed) return;
@@ -1033,7 +1034,8 @@ export function PublicOffer({ offerId }: { offerId: string }) {
   const [profile, setProfile] = useState<CommercialPublicProfile | null>(null);
   const [activeImageUrl, setActiveImageUrl] = useState<string | null>(null);
   const [expandedDesc, setExpandedDesc] = useState(false);
-  const [isOwner, setIsOwner] = useState(false);
+  const [isOwner, setIsOwner] = useState<boolean | null>(null);
+  const [openingChat, setOpeningChat] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -1044,7 +1046,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
         const response = await getPublicCommercialOffer(auth, offerId);
         const [profileRes, ownedRes] = await Promise.all([
           getPublicCommercialProfile(auth, response.offer.commercial_profile_id),
-          getOwnedCommercialProfiles(auth).catch(() => ({ profiles: [] })),
+          getOwnedCommercialProfiles(auth).catch(() => null),
         ]);
         if (!active) return;
         setOffer(response.offer);
@@ -1055,7 +1057,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
           || null;
         setActiveImageUrl(firstImg);
         setIsOwner(
-          (ownedRes.profiles || []).some((p) => p.id === response.offer.commercial_profile_id),
+          ownedRes ? ownedRes.profiles.some((p) => p.id === response.offer.commercial_profile_id) : null,
         );
       })
       .catch((loadError) => {
@@ -1066,7 +1068,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
     };
   }, [offerId]);
 
-  const add = () => {
+  const add = async () => {
     if (!offer) return;
     const currentCart = readBusinessCart();
     if (
@@ -1074,7 +1076,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
       && currentCart.profileId !== offer.commercial_profile_id
       && currentCart.lines.length > 0
     ) {
-      const ok = window.confirm(
+      const ok = await confirmAction(
         `Tu carrito tiene productos de "${currentCart.profileName}". ¿Deseas reemplazarlo por "${profile?.display_name || 'este negocio'}"?`,
       );
       if (!ok) return;
@@ -1101,13 +1103,17 @@ export function PublicOffer({ offerId }: { offerId: string }) {
   };
 
   const openChat = async () => {
-    if (!offer) return;
+    if (!offer || isOwner !== false || openingChat) return;
+    setOpeningChat(true);
+    setNotice('');
     try {
       const auth = await getWebAuth();
       const res = await openCommercialProfileChat(auth, offer.commercial_profile_id);
       router.push(`/app?openChat=${encodeURIComponent(res.conversation_id)}`);
     } catch (err) {
       setNotice(actionError(err));
+    } finally {
+      setOpeningChat(false);
     }
   };
 
@@ -1129,7 +1135,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Image Gallery */}
           <div className="space-y-3">
-            <div className="relative flex h-72 w-full items-center justify-center overflow-hidden rounded-2xl border border-[#E7DDF2] bg-[#F6EAFE]">
+            <div className="relative flex h-52 w-full items-center justify-center overflow-hidden rounded-2xl border border-[#E7DDF2] bg-[#F6EAFE] sm:h-72">
               {activeImageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -1169,7 +1175,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
           </div>
 
           {/* Offer Details */}
-          <div className="space-y-4 rounded-2xl border border-[#E7DDF2] bg-white p-5 text-sm shadow-sm">
+          <div className="min-w-0 space-y-3 rounded-2xl border border-[#E7DDF2] bg-white p-3.5 text-sm shadow-sm sm:space-y-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="rounded-full bg-[#F4EDFC] px-3 py-1 text-xs font-extrabold text-[#7427D5]">
                 {offer.offer_kind === 'product'
@@ -1255,7 +1261,7 @@ export function PublicOffer({ offerId }: { offerId: string }) {
             </div>
 
             {/* Action buttons */}
-            <div className="flex flex-wrap gap-2 pt-2">
+            <div className="grid grid-cols-2 gap-2 pt-1.5 text-center sm:flex sm:flex-wrap sm:pt-2 [&>*]:min-w-0 max-sm:[&>*]:min-h-10 max-sm:[&>*]:px-2 max-sm:[&>*]:py-1.5 max-sm:[&>*]:text-xs max-sm:[&>*]:leading-tight">
               {offer.offer_kind === 'service' ? (
                 <Link
                   href={
@@ -1281,17 +1287,19 @@ export function PublicOffer({ offerId }: { offerId: string }) {
                 Ver carrito
               </Link>
 
-              <button type="button" onClick={() => void openChat()} className={secondaryButtonClass}>
-                <MessageSquare className="mr-1.5 inline h-4 w-4" />
-                Preguntar al negocio
-              </button>
+              {isOwner === false && (
+                <button type="button" disabled={openingChat} onClick={() => void openChat()} className={`${secondaryButtonClass} disabled:opacity-60`}>
+                  <MessageSquare className="mr-1.5 h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  {openingChat ? 'Abriendo…' : 'Preguntar al negocio'}
+                </button>
+              )}
 
               {isOwner ? (
                 <Link
                   href={`/app/beeservices/manage/${offer.commercial_profile_id}/offers/${offer.id}`}
                   className={secondaryButtonClass}
                 >
-                  <Edit3 className="mr-1.5 inline h-3.5 w-3.5" />
+                  <Edit3 className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                   Editar oferta
                 </Link>
               ) : null}
@@ -1792,8 +1800,8 @@ export function CartScreen() {
             </Link>
             <button
               type="button"
-              onClick={() => {
-                if (!window.confirm('¿Seguro que deseas vaciar todo el carrito?')) return;
+              onClick={async () => {
+                if (!await confirmAction('¿Seguro que deseas vaciar todo el carrito?')) return;
                 writeBusinessCart(null);
                 setCart(null);
               }}
@@ -1821,9 +1829,9 @@ export function CartScreen() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         if (line.quantity === 1) {
-                          if (!window.confirm(`¿Quitar "${line.title}" del carrito?`)) return;
+                          if (!await confirmAction(`¿Quitar "${line.title}" del carrito?`)) return;
                         }
                         setCart(updateCartLineQuantity(line.offerId, -1));
                       }}
@@ -1845,8 +1853,8 @@ export function CartScreen() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!window.confirm(`¿Quitar "${line.title}" del carrito?`)) return;
+                      onClick={async () => {
+                        if (!await confirmAction(`¿Quitar "${line.title}" del carrito?`)) return;
                         setCart(removeCartLine(line.offerId));
                       }}
                       className="ml-auto sm:ml-2 inline-flex min-h-9 items-center text-xs font-semibold text-rose-600 hover:underline"

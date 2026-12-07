@@ -14,7 +14,7 @@ import {
   User,
 } from 'lucide-react';
 
-import { adoptSupabaseSession, registerUser } from '@beeapp/api-client';
+import { adoptSupabaseSession, registerUser, registrationPhone } from '@beeapp/api-client';
 import type { RegisterUserPayload } from '@beeapp/shared-types';
 
 import AuthPageShell from '@/components/auth/AuthPageShell';
@@ -129,7 +129,7 @@ export default function RegisterForm() {
       nextErrors.phoneNumber = 'Lista de países no disponible.';
     } else if (!normalizedPhoneNumber) {
       nextErrors.phoneNumber = 'Ingresa tu número de celular.';
-    } else if (normalizedPhoneNumber.length < 7) {
+    } else if (normalizedPhoneNumber.length < 7 || !registrationPhone(country.dialCode, normalizedPhoneNumber)) {
       nextErrors.phoneNumber = 'Ingresa un número de celular válido.';
     }
 
@@ -232,7 +232,7 @@ export default function RegisterForm() {
           <h1 className="text-2xl font-bold tracking-tight">Cuenta creada</h1>
           <p className="text-sm text-neutral-600 leading-relaxed">
             {needsEmailConfirmation
-              ? `Bienvenido a Buddy AI, ${createdUserName}. Revisa tu correo para confirmar la cuenta y luego inicia sesión.`
+              ? `Bienvenido a Buddy AI, ${createdUserName}. Confirma tu correo, entra con tu contraseña y verifica tu celular para activar el acceso por SMS.`
               : `Bienvenido a Buddy AI, ${createdUserName}. Ya puedes iniciar sesión.`}
           </p>
           <Link

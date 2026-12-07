@@ -14,7 +14,7 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Eye,
   EyeOff,
@@ -35,7 +35,6 @@ import {
   saveAuthSession,
 } from '../../src/services/authSession';
 import {
-  isPushNotificationsConfigured,
   registerCurrentDeviceForPushNotifications,
 } from '../../src/services/pushNotifications';
 import {
@@ -64,9 +63,10 @@ function normalizePhoneNumber(value: string): string {
 
 export default function LoginScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ method?: string }>();
 
   const [loginMethod, setLoginMethod] =
-    useState<LoginMethod>('otp');
+    useState<LoginMethod>(params.method === 'password' ? 'password' : 'otp');
 
   const [selectedCountry, setSelectedCountry] =
     useState<Country>(COUNTRIES[0]);
@@ -253,22 +253,16 @@ export default function LoginScreen() {
         deviceSessionId: response.device_session_id,
       });
 
-      setFormMessage(
-        'Configurando notificaciones del dispositivo…',
-      );
+      void registerCurrentDeviceForPushNotifications();
 
-      const pushToken = (
-        await registerCurrentDeviceForPushNotifications()
-      );
-
-      if (!pushToken && isPushNotificationsConfigured()) {
-        setFormMessage(
-          'Iniciaste sesión. No pudimos activar las notificaciones; '
-          + 'revisa los permisos en Ajustes e intenta de nuevo más tarde.',
-        );
+      if (response.phone_to_verify) {
+        router.replace({
+          pathname: '/(auth)/link-phone',
+          params: { userId: response.user.id, phone: response.phone_to_verify },
+        });
+      } else {
+        router.replace('/');
       }
-
-      router.replace('/');
     } catch (error) {
       setFormMessage(
         error instanceof Error

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sliders, FileText, ShieldAlert, Save, CheckCircle, AlertCircle, HelpCircle, Link2, Mail } from 'lucide-react';
 import { getAdminSettings, setAdminSetting } from '@beeapp/api-client';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import PlansSection from './PlansSection';
 
 type ConfigTab = 'planes' | 'terminos' | 'privacidad' | 'soporte' | 'plataforma';
@@ -22,9 +23,6 @@ export default function ConfiguracionPage() {
   const [iosVersion, setIosVersion] = useState('1.0.0');
   const [androidVersion, setAndroidVersion] = useState('1.0.0');
   const [webVersion, setWebVersion] = useState('1.0.0');
-  const [admobEnabled, setAdmobEnabled] = useState(false);
-  const [admobFrequency, setAdmobFrequency] = useState('3');
-  const [admobPlacements, setAdmobPlacements] = useState('chats,estados,beeservices');
   const [settingsError, setSettingsError] = useState('');
 
   useEffect(() => {
@@ -38,9 +36,6 @@ export default function ConfiguracionPage() {
         if (settings.ios_min_version) setIosVersion(settings.ios_min_version);
         if (settings.android_min_version) setAndroidVersion(settings.android_min_version);
         if (settings.web_min_version) setWebVersion(settings.web_min_version);
-        setAdmobEnabled(settings.admob_enabled === 'true');
-        if (settings.admob_frequency) setAdmobFrequency(settings.admob_frequency);
-        if (settings.admob_placements) setAdmobPlacements(settings.admob_placements);
       })
       .catch((loadError: unknown) => {
         setSettingsError(loadError instanceof Error ? loadError.message : 'No fue posible cargar la configuración.');
@@ -57,7 +52,7 @@ export default function ConfiguracionPage() {
       terminos: '¡Términos y condiciones guardados exitosamente!',
       privacidad: '¡Política de privacidad guardada exitosamente!',
       soporte: 'Configuración de soporte actualizada',
-      plataforma: 'Versiones y publicidad guardadas',
+      plataforma: 'Versiones de la app guardadas',
     };
     try {
       if (tab === 'terminos') await setAdminSetting('terms', termsText);
@@ -81,12 +76,10 @@ export default function ConfiguracionPage() {
         await setAdminSetting('ios_min_version', iosVersion.trim());
         await setAdminSetting('android_min_version', androidVersion.trim());
         await setAdminSetting('web_min_version', webVersion.trim());
-        await setAdminSetting('admob_enabled', admobEnabled ? 'true' : 'false');
-        await setAdminSetting('admob_frequency', admobFrequency.trim());
-        await setAdminSetting('admob_placements', admobPlacements.trim());
       }
       setSaveFeedbackIsError(false);
-      setSaveFeedback(messages[tab]);
+      setSaveFeedback('');
+      void showAdminSuccess(messages[tab]);
     } catch (error) {
       setSaveFeedbackIsError(true);
       setSaveFeedback(error instanceof Error ? error.message : 'No fue posible guardar.');
@@ -156,7 +149,7 @@ export default function ConfiguracionPage() {
           }}
         >
           <Sliders size={16} />
-          <span>App y anuncios</span>
+          <span>App</span>
         </button>
       </div>
 
@@ -359,9 +352,9 @@ export default function ConfiguracionPage() {
 
         {activeTab === 'plataforma' && (
           <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <span className="panel-card-title">Versiones mínimas y anuncios</span>
+            <span className="panel-card-title">Versiones mínimas de la app</span>
             <p className="form-hint">
-              Las apps leen estos valores para pedir una actualización y para decidir si muestran anuncios. Este panel no conecta el SDK de AdMob.
+              Las aplicaciones leen estos valores para solicitar una actualización mínima.
             </p>
             <div className="plan-limits-grid">
               <div className="form-field">
@@ -375,26 +368,6 @@ export default function ConfiguracionPage() {
               <div className="form-field">
                 <label className="form-field-label">Web</label>
                 <input className="form-field-input" value={webVersion} onChange={(event) => setWebVersion(event.target.value)} />
-              </div>
-            </div>
-            <div className="feature-toggle-row">
-              <span className="feature-toggle-label">Anuncios AdMob encendidos</span>
-              <button
-                type="button"
-                className={`toggle-switch ${admobEnabled ? 'on' : ''}`}
-                onClick={() => setAdmobEnabled((current) => !current)}
-              >
-                <span className="toggle-switch-knob" />
-              </button>
-            </div>
-            <div className="plan-limits-grid">
-              <div className="form-field">
-                <label className="form-field-label">Frecuencia</label>
-                <input className="form-field-input" value={admobFrequency} onChange={(event) => setAdmobFrequency(event.target.value)} />
-              </div>
-              <div className="form-field">
-                <label className="form-field-label">Ubicaciones</label>
-                <input className="form-field-input" value={admobPlacements} onChange={(event) => setAdmobPlacements(event.target.value)} />
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

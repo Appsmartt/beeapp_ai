@@ -1,16 +1,12 @@
 'use client';
 
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import Link from 'next/link';
-import QRCode from 'react-qr-code';
+import QrLoginPanel from './QrLoginPanel';
 import {
-  activateWebSession,
   adoptSupabaseSession,
-  createQrLoginChallenge,
-  getQrLoginChallengeStatus,
-  getSupabase,
   loginUser,
   requestPhoneOtp,
   verifyPhoneOtpMobile,
@@ -69,11 +65,6 @@ export default function LoginForm() {
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
-  const [qrToken, setQrToken] = useState<string | null>(null);
-  const [qrExpiresAt, setQrExpiresAt] = useState<string | null>(null);
-  const [qrOpening, setQrOpening] = useState(false);
-  const qrOpeningRef = useRef(false);
-  const [browserNonce, setBrowserNonce] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [error, setError] = useState('');
@@ -113,100 +104,10 @@ export default function LoginForm() {
     router.replace(homePathForRole(profile.role));
   }, [profile, router, sessionConfirmed, signOut, status]);
 
-  const startGoogle = async () => {
-    setError('');
-    setIsSubmitting(true);
-    window.sessionStorage.setItem('buddy.adminSso', '1');
-    const { error: oauthError } = await getSupabase().auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}/login?adminSso=1` },
-    });
-    if (oauthError) {
-      window.sessionStorage.removeItem('buddy.adminSso');
-      setError('Google no está activo en el acceso. Usa correo y contraseña.');
-      setIsSubmitting(false);
-    }
-  };
-
-  const startQrChallenge = useCallback(() => {
-    const nonce = globalThis.crypto?.randomUUID?.()
-      ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    qrOpeningRef.current = false;
-    setQrOpening(false);
-    setBrowserNonce(nonce);
-    setQrToken(null);
-    setQrExpiresAt(null);
-    void createQrLoginChallenge({ browser_nonce: nonce })
-      .then((challenge) => {
-        setBrowserNonce(challenge.browser_nonce || nonce);
-        setQrToken(challenge.challenge_token);
-        setQrExpiresAt(challenge.expires_at);
-        setError('');
-      })
-      .catch((qrError: unknown) => {
-        setError(qrError instanceof Error && qrError.message
-          ? qrError.message
-          : 'No fue posible generar el QR.');
-      });
-  }, []);
-
-  useEffect(() => {
-    if (mode !== 'qr' || !qrToken || !browserNonce) return undefined;
-    let cancelled = false;
-
-    const watchScan = async () => {
-      if (cancelled || qrOpeningRef.current) return;
-      try {
-        const statusResponse = await getQrLoginChallengeStatus(qrToken);
-        if (cancelled || qrOpeningRef.current) return;
-        if (statusResponse.status === 'EXPIRED') {
-          startQrChallenge();
-          return;
-        }
-        if (statusResponse.status !== 'APPROVED' && statusResponse.status !== 'CONSUMED') {
-          return;
-        }
-        qrOpeningRef.current = true;
-        setQrOpening(true);
-        setError('');
-        await activateWebSession({
-          challenge_token: qrToken,
-          browser_nonce: browserNonce,
-        });
-        const nextProfile = await refreshProfile();
-        if (!cancelled) {
-          router.replace(homePathForRole(nextProfile?.role ?? normalizeRole('USER')));
-        }
-      } catch (openError) {
-        qrOpeningRef.current = false;
-        if (!cancelled) {
-          setQrOpening(false);
-          setError(openError instanceof Error ? openError.message : 'No fue posible abrir la sesión.');
-        }
-      }
-    };
-
-    void watchScan();
-    const interval = window.setInterval(() => {
-      void watchScan();
-    }, 400);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [browserNonce, mode, qrToken, refreshProfile, router, startQrChallenge]);
-
-  useEffect(() => {
-    if (mode !== 'qr') return;
-    startQrChallenge();
-  }, [mode, startQrChallenge]);
-
-  useEffect(() => {
-    if (mode !== 'qr' || !qrExpiresAt) return undefined;
-    const delay = new Date(qrExpiresAt).getTime() - Date.now();
-    const timer = window.setTimeout(() => startQrChallenge(), Math.max(delay, 1000));
-    return () => window.clearTimeout(timer);
-  }, [mode, qrExpiresAt, startQrChallenge]);
+  const finishQrLogin = useCallback(async () => {
+    const nextProfile = await refreshProfile();
+    router.replace(homePathForRole(nextProfile?.role ?? normalizeRole('USER')));
+  }, [refreshProfile, router]);
 
   const handlePasswordKey = (event: KeyboardEvent<HTMLInputElement>) => {
     setCapsLockOn(event.getModifierState?.('CapsLock') ?? false);
@@ -490,35 +391,7 @@ export default function LoginForm() {
         </form>
       ) : null}
 
-      {mode === 'qr' ? (
-        <div className="space-y-3 text-center">
-          <p className="text-xs text-neutral-600">
-            {qrOpening
-              ? 'Código leído. Abriendo tu sesión…'
-              : 'En el teléfono abre Dispositivos y escanea este código. El acceso dura dos minutos.'}
-          </p>
-          <div className="mx-auto flex h-[220px] w-[220px] items-center justify-center rounded-2xl border border-neutral-200 bg-white p-3">
-            {qrToken ? (
-              <QRCode
-                value={`beeapp://web-login?token=${encodeURIComponent(qrToken)}`}
-                size={188}
-              />
-            ) : (
-              <span className="text-xs text-neutral-500">Generando código…</span>
-            )}
-          </div>
-          {error ? <p className="text-xs text-semantic-error">{error}</p> : null}
-        </div>
-      ) : null}
-
-      <button
-        type="button"
-        onClick={() => void startGoogle()}
-        disabled={isSubmitting}
-        className="mt-3 w-full h-10 rounded-full border border-neutral-300 bg-white text-sm font-semibold text-neutral-800 disabled:opacity-60"
-      >
-        Continuar con Google
-      </button>
+      {mode === 'qr' && <QrLoginPanel onSignedIn={finishQrLogin} />}
 
       <p className="mt-3 text-center text-[11px] text-neutral-500">
         Al continuar aceptas nuestros{' '}

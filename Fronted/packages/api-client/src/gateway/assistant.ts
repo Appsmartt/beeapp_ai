@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { FunctionsHttpError, type SupabaseClient } from '@supabase/supabase-js';
 
 import {
     asJson,
@@ -274,6 +274,23 @@ async function invokeAssistant(
 ): Promise<Json> {
     const invoked = await supabase.functions.invoke('assistant', { body });
     const data = asJson(invoked.data);
+    if (invoked.error instanceof FunctionsHttpError) {
+        const response = invoked.error.context as Response | undefined;
+        const status = response?.status || 400;
+        const payload = response
+            ? asJson(await response.json().catch(() => null))
+            : {};
+        if (body.action === 'transcribe' && status === 402) {
+            const message = typeof payload.message === 'string' && payload.message.startsWith('Límite:')
+                ? payload.message
+                : 'La transcripción no está disponible con tu plan actual.';
+            throw new GatewayError(message, 402);
+        }
+        const message = typeof payload.message === 'string' && payload.message.trim()
+            ? payload.message.trim()
+            : 'No se pudo usar el asistente.';
+        throw new GatewayError(message, status);
+    }
     if (invoked.error || data.error) {
         throw new GatewayError(
             String(data.message || 'No se pudo usar el asistente.'),
@@ -412,8 +429,10 @@ export async function handleAssistant(
             .from('assistant_messages')
             .select('id, role, content, cards, created_at')
             .eq('user_id', userId)
-            .order('created_at', { ascending: true })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
             .limit(80)) ?? []) as Json[];
+        messages.reverse();
         return {
             messages: await messagesWithResolvedActions(supabase, userId, messages),
         };

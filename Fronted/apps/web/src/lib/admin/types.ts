@@ -2,7 +2,11 @@
 
 export type UserStatus = 'activo' | 'inactivo' | 'suspendido' | 'pendiente' | 'bloqueado';
 
-export type PlanId = 'free' | 'plus' | 'pro' | 'enterprise';
+export type PlanId = 'free' | 'plus' | 'services_free' | 'pro' | 'enterprise';
+
+export type PlanCategory = 'personal' | 'commercial' | 'enterprise';
+
+export type PlanBillingMode = 'free' | 'standard' | 'custom_quote';
 
 export type NetworkVisibility = 'publico' | 'privado' | 'solo_equipo';
 
@@ -101,6 +105,7 @@ export interface PlanLimits {
 }
 
 export interface PlanEntitlements {
+  contacts: number | null;
   groups: number | null;
   groupMembers: number | null;
   callMinutes: number | null;
@@ -115,13 +120,24 @@ export interface PlanEntitlements {
   transcriptionMinutes: number | null;
   aiLevel: string;
   transcription: boolean;
+  smartSummaries: boolean;
   documentProcessing: boolean;
+  canStartCalls: boolean;
   chatAutoReplyPersonal: boolean;
   chatAutoReplyBusiness: boolean;
   automations: string;
   storageAddon: boolean | string;
   extraAiCredits: boolean | string;
   promotedSpaces: boolean | string;
+  commercialStats: boolean;
+  advancedClientManagement: boolean;
+  advancedCommercialTools: boolean;
+  promotionTools: boolean;
+  advancedProductivity: boolean;
+  greaterCustomization: boolean;
+  teamManagement: boolean;
+  centralizedAdmin: boolean;
+  sla: boolean;
 }
 
 export type AdminChatAiOverrideMode = 'inherit' | 'allow' | 'block';
@@ -147,6 +163,10 @@ export type PlanFeatureKey =
 export interface Plan {
   id: PlanId;
   nombre: string;
+  category: PlanCategory;
+  billingMode: PlanBillingMode;
+  isDefaultFree: boolean;
+  isActive: boolean;
   precioMensual: number;
   precioAnual: number;
   descripcion: string;

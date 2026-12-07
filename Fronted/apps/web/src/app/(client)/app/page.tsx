@@ -47,7 +47,7 @@ function HomePageBody() {
   const [sideMenuOpen, setSideMenuOpen] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleKey>('chat');
   const [chatSection, setChatSection] = useState<ChatSection>('chats');
-  const [chatConversationOpen, setChatConversationOpen] = useState(false);
+  const [chatDetailOpen, setChatDetailOpen] = useState(false);
   const [chatModalOpen, setChatModalOpen] = useState(false);
 
   useEffect(() => {
@@ -112,7 +112,7 @@ function HomePageBody() {
     || activeModule === 'notes'
     || activeModule === 'storage'
     || activeModule === 'mail'
-    || (activeModule === 'chat' && (chatConversationOpen || chatModalOpen));
+    || (activeModule === 'chat' && (chatDetailOpen || chatModalOpen));
 
   const renderModuleContent = () => {
     switch (activeModule) {
@@ -128,7 +128,7 @@ function HomePageBody() {
             section={chatSection}
             onSectionChange={setChatSection}
             onOpenModule={handleSelectModule}
-            onConversationOpenChange={setChatConversationOpen}
+            onChatDetailOpenChange={setChatDetailOpen}
             onChatModalOpenChange={setChatModalOpen}
             onOpenSearchHit={(hit) => {
               openHit(hit);

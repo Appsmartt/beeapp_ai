@@ -18,6 +18,7 @@ import StatusBadge from '@/components/admin/StatusBadge';
 import VerifiedBadge from '@/components/admin/VerifiedBadge';
 import PlanBadge from '@/components/admin/PlanBadge';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import ModerationSection from './ModerationSection';
 import NetworkSection from './NetworkSection';
 import type {
@@ -138,6 +139,10 @@ export default function UsuarioDetallePage({ params }: { params: { id: string } 
     try {
       await setAdminUserStatus({ userId: user.id, status });
       await reload();
+      void showAdminSuccess(
+        `La cuenta del usuario quedó en estado "${status}".`,
+        'Estado de cuenta actualizado',
+      );
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : 'No fue posible cambiar el estado de la cuenta.');
     } finally {
@@ -167,8 +172,8 @@ export default function UsuarioDetallePage({ params }: { params: { id: string } 
       });
       const savedName = plans.find((item) => item.id === selectedPlanId)?.nombre ?? selectedPlanId;
       setPlanReason(reason);
-      setPlanNotice(`Plan actualizado a ${savedName}.`);
       await reload();
+      void showAdminSuccess(`La suscripción del usuario se actualizó al plan "${savedName}".`, 'Plan actualizado');
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : 'No fue posible cambiar el plan.');
     } finally {
@@ -196,7 +201,7 @@ export default function UsuarioDetallePage({ params }: { params: { id: string } 
       });
       applyDetail(updated, plans);
       setAiOverrideReason('');
-      setAiOverrideNotice('Permisos de IA en chats actualizados correctamente.');
+      void showAdminSuccess('Los permisos de IA en chats del usuario se actualizaron correctamente.', 'Permisos actualizados');
     } catch (actionError) {
       setError(
         actionError instanceof Error
@@ -210,7 +215,10 @@ export default function UsuarioDetallePage({ params }: { params: { id: string } 
 
   const handleReportStatusChange = (id: string, nuevoEstado: ReportStatus) => {
     setAdminReportStatus(id, nuevoEstado)
-      .then((detail) => applyDetail(detail, plan ? [plan] : []))
+      .then((detail) => {
+        applyDetail(detail, plan ? [plan] : []);
+        void showAdminSuccess('El estado del reporte se actualizó correctamente.', 'Reporte actualizado');
+      })
       .catch((actionError: unknown) => {
         setError(actionError instanceof Error ? actionError.message : 'No fue posible actualizar el reporte.');
       });
@@ -219,7 +227,10 @@ export default function UsuarioDetallePage({ params }: { params: { id: string } 
   const handleSanction = (tipo: SanctionType, motivo: string) => {
     if (!user) return;
     applyAdminSanction({ userId: user.id, type: tipo, reason: motivo })
-      .then((detail) => applyDetail(detail, plan ? [plan] : []))
+      .then((detail) => {
+        applyDetail(detail, plan ? [plan] : []);
+        void showAdminSuccess('La sanción se registró correctamente.', 'Sanción aplicada');
+      })
       .catch((actionError: unknown) => {
         setError(actionError instanceof Error ? actionError.message : 'No fue posible aplicar la sanción.');
       });

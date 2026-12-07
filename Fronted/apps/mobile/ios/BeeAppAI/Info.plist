@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+        <string>voip</string>
+    </array>
+    <key>BuddyAPNSEnvironment</key>
+    <string>$(BUDDY_APNS_ENVIRONMENT)</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
     <key>CFBundleDevelopmentRegion</key>
@@ -25,6 +32,7 @@
     <key>CFBundleURLTypes</key>
     <array>
       <dict>
+
         <key>CFBundleURLSchemes</key>
         <array>
           <string>beeapp</string>
@@ -32,6 +40,7 @@
         </array>
       </dict>
       <dict>
+
         <key>CFBundleURLSchemes</key>
         <array>
           <string>exp+beeapp</string>
@@ -49,6 +58,7 @@
     <true/>
     <key>NSAppTransportSecurity</key>
     <dict>
+
       <key>NSAllowsArbitraryLoads</key>
       <false/>
       <key>NSAllowsLocalNetworking</key>

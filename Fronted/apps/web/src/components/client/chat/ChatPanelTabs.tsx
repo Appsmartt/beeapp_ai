@@ -34,29 +34,33 @@ export default function ChatPanelTabs({
   onNewContact,
   onBack,
 }: ChatPanelTabsProps) {
+  const isDiscover = section === 'discover';
+
   return (
     <div className="bg-white border-b border-neutral-100 sticky top-0 z-20">
       {/* Title & Create button header row */}
-      <div className="px-5 pt-4 pb-3 flex items-center justify-between">
+      <div className={`flex items-center justify-between ${isDiscover ? 'px-3 sm:px-5 sm:pt-4 sm:pb-3' : 'px-5 pt-4 pb-3'}`}>
         <div className="flex min-w-0 items-center gap-2">
           {onBack ? (
             <button
               type="button"
               onClick={onBack}
-              className="rounded-xl p-1.5 text-neutral-700 hover:bg-neutral-100"
+              className={`rounded-xl text-neutral-700 hover:bg-neutral-100 ${isDiscover ? 'grid h-11 w-11 shrink-0 place-items-center sm:h-8 sm:w-8' : 'p-1.5'}`}
               aria-label="Volver a chats"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
           ) : null}
-          <h1 className="truncate text-xl font-semibold text-neutral-900">{PANEL_TITLE[section]}</h1>
+          <h1 className={`truncate font-semibold text-neutral-900 ${isDiscover ? 'text-base sm:text-xl' : 'text-xl'}`}>
+            {PANEL_TITLE[section]}
+          </h1>
         </div>
-        {section === 'discover' ? (
+        {isDiscover ? (
           <button
             type="button"
             onClick={onNewContact}
-            className="p-2 rounded-xl text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
-            title="Crear contacto"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-xl transition-colors hover:bg-neutral-100 sm:h-9 sm:w-9"
+            aria-label="Crear contacto"
           >
             <UserPlus className="w-5 h-5 text-brand-primary" />
           </button>

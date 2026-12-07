@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { listAdminSubscriptionEvents, listAdminUsers, setAdminSubscription } from '@beeapp/api-client';
 import { toAdminUser } from '@/lib/admin/mapRecords';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 
 type EventRow = {
   id: string;
@@ -26,6 +27,7 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 const QUOTA_FIELDS: Array<[string, string]> = [
+  ['contacts', 'Contactos máximos'],
   ['groups', 'Grupos'],
   ['groupMembers', 'Integrantes por grupo'],
   ['callMinutes', 'Minutos de llamadas al mes'],
@@ -114,12 +116,12 @@ export default function ManualSubscriptionSection() {
         userId,
         planId,
         startsAt: new Date(startsAt).toISOString(),
-        endsAt: planId === 'free' ? null : new Date(endsAt).toISOString(),
+        endsAt: planId === 'free' || planId === 'services_free' ? null : new Date(endsAt).toISOString(),
         reason,
         overrides: customQuotas,
       });
-      setMessage('La suscripción quedó registrada.');
       await loadEvents(userId);
+      void showAdminSuccess('La suscripción y sus cupos se guardaron correctamente.', 'Suscripción guardada');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'No se pudo guardar la suscripción.');
     } finally {
@@ -131,7 +133,7 @@ export default function ManualSubscriptionSection() {
     <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <span className="panel-card-title">Activar o cortar una suscripción</span>
       <p className="form-hint">
-        El cambio queda con fecha de inicio, fecha de fin, motivo y la persona que lo hizo. Enterprise no se compra: se asigna aquí. Al llegar la fecha de fin, la cuenta vuelve a Free.
+        Los planes personales (Buddy Free / Plus) y comerciales (Services Free / Pro) se gestionan de forma independiente. Business / Enterprise se asigna manualmente con cupos personalizados. Al vencer un plan pago, la categoría regresa a su plan gratuito.
       </p>
       <div className="feature-add-row">
         <input
@@ -169,17 +171,24 @@ export default function ManualSubscriptionSection() {
         <div className="form-field">
           <label className="form-field-label">Plan</label>
           <select className="form-field-input" value={planId} onChange={(event) => setPlanId(event.target.value)}>
-            <option value="free">Free</option>
-            <option value="plus">Plus</option>
-            <option value="pro">Pro</option>
-            <option value="enterprise">Enterprise</option>
+            <optgroup label="Personales">
+              <option value="free">Buddy Free (Personal)</option>
+              <option value="plus">Buddy Plus (Personal)</option>
+            </optgroup>
+            <optgroup label="Comerciales">
+              <option value="services_free">Services Free (Comercial)</option>
+              <option value="pro">Services Pro (Comercial)</option>
+            </optgroup>
+            <optgroup label="Empresarial">
+              <option value="enterprise">Business / Enterprise</option>
+            </optgroup>
           </select>
         </div>
         <div className="form-field">
           <label className="form-field-label">Inicio</label>
           <input className="form-field-input" type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
         </div>
-        {planId !== 'free' ? (
+        {planId !== 'free' && planId !== 'services_free' ? (
           <div className="form-field">
             <label className="form-field-label">Fin</label>
             <input className="form-field-input" type="datetime-local" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} />

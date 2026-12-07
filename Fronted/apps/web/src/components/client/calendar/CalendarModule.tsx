@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/AppDialogs';
 import {
   FormEvent,
   useCallback,
@@ -1298,7 +1299,7 @@ export default function CalendarModule() {
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       `¿Deseas eliminar “${event.title}”?`,
     );
 

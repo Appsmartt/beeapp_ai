@@ -338,12 +338,12 @@ export default function ManageRequestDetailView({
   const holdCountdown = reservation
     ? formatHoldRemaining(reservation.hold_expires_at, nowMs)
     : null;
-  const allProposals = context?.timeline.proposals || [];
+  const allProposals = context?.timeline?.proposals ?? [];
   const pendingGlobalProposals = allProposals.filter(
     (p) => p.status === 'pending' && !p.commerce_request_item_id,
   );
   const paymentProofs = context?.payment_proofs || [];
-  const events = context?.timeline.events || [];
+  const events = context?.timeline?.events ?? [];
   const codAvailable = Boolean(context?.payment_options?.cash_on_delivery_available);
 
   return (

@@ -166,6 +166,7 @@ function nullableNumber(value: unknown): number | null {
 
 export function emptyEntitlements(): PlanEntitlements {
   return {
+    contacts: null,
     groups: null,
     groupMembers: null,
     callMinutes: null,
@@ -180,13 +181,24 @@ export function emptyEntitlements(): PlanEntitlements {
     transcriptionMinutes: null,
     aiLevel: 'basic',
     transcription: false,
+    smartSummaries: false,
     documentProcessing: false,
+    canStartCalls: true,
     chatAutoReplyPersonal: false,
     chatAutoReplyBusiness: false,
     automations: 'none',
     storageAddon: false,
     extraAiCredits: false,
     promotedSpaces: false,
+    commercialStats: false,
+    advancedClientManagement: false,
+    advancedCommercialTools: false,
+    promotionTools: false,
+    advancedProductivity: false,
+    greaterCustomization: false,
+    teamManagement: false,
+    centralizedAdmin: false,
+    sla: false,
   };
 }
 
@@ -198,9 +210,10 @@ export function toPlan(row: Record<string, unknown>): Plan {
   const highlights = Array.isArray(highlightSource)
     ? highlightSource.map((item) => String(item))
     : [];
-  const entitlements = {
+  const entitlements: PlanEntitlements = {
     ...emptyEntitlements(),
     ...rawEntitlements,
+    contacts: nullableNumber(rawEntitlements.contacts),
     groups: nullableNumber(rawEntitlements.groups),
     groupMembers: nullableNumber(rawEntitlements.groupMembers),
     callMinutes: nullableNumber(rawEntitlements.callMinutes),
@@ -215,18 +228,38 @@ export function toPlan(row: Record<string, unknown>): Plan {
     transcriptionMinutes: nullableNumber(rawEntitlements.transcriptionMinutes),
     aiLevel: text(rawEntitlements.aiLevel, 'basic'),
     transcription: Boolean(rawEntitlements.transcription),
+    smartSummaries: Boolean(rawEntitlements.smartSummaries),
     documentProcessing: Boolean(rawEntitlements.documentProcessing),
+    canStartCalls: rawEntitlements.canStartCalls !== false,
     chatAutoReplyPersonal: Boolean(rawEntitlements.chatAutoReplyPersonal),
     chatAutoReplyBusiness: Boolean(rawEntitlements.chatAutoReplyBusiness),
     automations: text(rawEntitlements.automations, 'none'),
     storageAddon: (rawEntitlements.storageAddon ?? false) as PlanEntitlements['storageAddon'],
     extraAiCredits: (rawEntitlements.extraAiCredits ?? false) as PlanEntitlements['extraAiCredits'],
     promotedSpaces: (rawEntitlements.promotedSpaces ?? false) as PlanEntitlements['promotedSpaces'],
+    commercialStats: Boolean(rawEntitlements.commercialStats),
+    advancedClientManagement: Boolean(rawEntitlements.advancedClientManagement),
+    advancedCommercialTools: Boolean(rawEntitlements.advancedCommercialTools),
+    promotionTools: Boolean(rawEntitlements.promotionTools),
+    advancedProductivity: Boolean(rawEntitlements.advancedProductivity),
+    greaterCustomization: Boolean(rawEntitlements.greaterCustomization),
+    teamManagement: Boolean(rawEntitlements.teamManagement),
+    centralizedAdmin: Boolean(rawEntitlements.centralizedAdmin),
+    sla: Boolean(rawEntitlements.sla),
   };
+
+  const rawCategory = text(pick(row, 'category'), 'personal');
+  const category = (rawCategory === 'commercial' || rawCategory === 'enterprise' ? rawCategory : 'personal') as Plan['category'];
+  const rawBillingMode = text(pick(row, 'billingMode', 'billing_mode'), 'standard');
+  const billingMode = (rawBillingMode === 'free' || rawBillingMode === 'custom_quote' ? rawBillingMode : 'standard') as Plan['billingMode'];
 
   return {
     id: text(pick(row, 'id'), 'free') as PlanId,
     nombre: text(pick(row, 'nombre', 'name')),
+    category,
+    billingMode,
+    isDefaultFree: Boolean(row.isDefaultFree ?? row.is_default_free),
+    isActive: row.isActive !== undefined ? Boolean(row.isActive) : row.is_active !== undefined ? Boolean(row.is_active) : true,
     precioMensual: number(pick(row, 'precioMensual', 'monthly_price')),
     precioAnual: number(pick(row, 'precioAnual', 'yearly_price')),
     descripcion: text(pick(row, 'descripcion', 'description')),

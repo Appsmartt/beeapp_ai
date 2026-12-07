@@ -176,8 +176,8 @@ export default function CreateGroupModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="fixed inset-0 bg-black/60 backdrop-blur-xl" onClick={onClose} />
-      <div className="relative z-50 flex max-h-[90vh] w-full max-w-md flex-col space-y-3.5 rounded-3xl bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
+      <div className="relative z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-md grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-3xl bg-white shadow-xl sm:max-h-[90dvh]">
+        <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-brand-primary" />
             <h2 className="text-base font-semibold text-neutral-900">Nuevo grupo</h2>
@@ -187,142 +187,144 @@ export default function CreateGroupModal({
           </button>
         </div>
 
-        <div className="flex flex-col items-center justify-center space-y-1 py-1">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handlePhotoChange}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="relative flex h-18 w-18 flex-col items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-neutral-300 bg-neutral-100 text-neutral-500 transition-colors hover:bg-neutral-200"
-          >
-            {imagePreview ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={imagePreview} alt="Foto del grupo" className="h-full w-full object-cover" />
-            ) : (
-              <>
-                <Camera className="mb-0.5 h-5 w-5 text-neutral-500" />
-                <span className="text-[9px] font-normal text-neutral-500">Foto</span>
-              </>
-            )}
-          </button>
-          <span className="text-[11px] font-normal text-neutral-500">
-            {imageFile ? imageFile.name : 'Toca para subir foto del grupo'}
-          </span>
-        </div>
-
-        <div className="grid gap-2.5">
-          <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-              Nombre del grupo *
-            </label>
+        <div className="min-h-0 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+          <div className="flex flex-col items-center justify-center space-y-1 py-1">
             <input
-              type="text"
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              placeholder="Ej. Proyecto Alfa, Marketing Buddy..."
-              className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handlePhotoChange}
             />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-              Descripción (opcional)
-            </label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Propósito o reglas del grupo..."
-              className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-              ¿Quién puede enviar mensajes?
-            </label>
-            <select
-              value={postingPolicy}
-              onChange={(e) => setPostingPolicy(e.target.value as 'all_members' | 'admins_only')}
-              className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="relative flex h-18 w-18 flex-col items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-neutral-300 bg-neutral-100 text-neutral-500 transition-colors hover:bg-neutral-200"
             >
-              <option value="all_members">Todos los miembros</option>
-              <option value="admins_only">Solo administradores</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-              Invitar miembros
-            </label>
-            <span className="text-xs font-semibold text-brand-primary">
-              {selectedIds.length} seleccionados
+              {imagePreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imagePreview} alt="Foto del grupo" className="h-full w-full object-cover" />
+              ) : (
+                <>
+                  <Camera className="mb-0.5 h-5 w-5 text-neutral-500" />
+                  <span className="text-[9px] font-normal text-neutral-500">Foto</span>
+                </>
+              )}
+            </button>
+            <span className="text-[11px] font-normal text-neutral-500">
+              {imageFile ? imageFile.name : 'Toca para subir foto del grupo'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-neutral-100 px-3 py-2">
-            <Search className="h-4 w-4 shrink-0 text-neutral-500" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar contacto o usuario..."
-              className="flex-1 bg-transparent text-xs font-normal text-neutral-900 outline-none placeholder:text-neutral-500"
-            />
-            {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-primary" /> : null}
+          <div className="grid gap-2.5">
+            <div>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Nombre del grupo *
+              </label>
+              <input
+                type="text"
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="Ej. Proyecto Alfa, Marketing Buddy..."
+                className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Descripción (opcional)
+              </label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Propósito o reglas del grupo..."
+                className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                ¿Quién puede enviar mensajes?
+              </label>
+              <select
+                value={postingPolicy}
+                onChange={(e) => setPostingPolicy(e.target.value as 'all_members' | 'admins_only')}
+                className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-xs font-normal text-neutral-900 outline-none focus:border-brand-primary"
+              >
+                <option value="all_members">Todos los miembros</option>
+                <option value="admins_only">Solo administradores</option>
+              </select>
+            </div>
           </div>
 
-          <div className="mt-1 flex-1 divide-y divide-neutral-100 overflow-y-auto rounded-xl border border-neutral-100 p-1">
-            {filtered.map((contact) => {
-              const isSelected = selectedIds.includes(contact.id);
-              const initials = contactInitials(contact.name);
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Invitar miembros
+              </label>
+              <span className="text-xs font-semibold text-brand-primary">
+                {selectedIds.length} seleccionados
+              </span>
+            </div>
 
-              return (
-                <div
-                  key={contact.id}
-                  onClick={() => toggle(contact.id)}
-                  className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 transition-colors hover:bg-neutral-50"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-brand-primary"
-                      style={{ backgroundColor: contact.color || '#F3E8FF' }}
-                    >
-                      {initials}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-neutral-900">{contact.name}</p>
-                      <p className="truncate text-[11px] font-normal text-neutral-500">{contact.profession}</p>
-                    </div>
-                  </div>
+            <div className="flex items-center gap-2 rounded-xl bg-neutral-100 px-3 py-2">
+              <Search className="h-4 w-4 shrink-0 text-neutral-500" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar contacto o usuario..."
+                className="min-w-0 flex-1 bg-transparent text-xs font-normal text-neutral-900 outline-none placeholder:text-neutral-500"
+              />
+              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-primary" /> : null}
+            </div>
 
+            <div className="divide-y divide-neutral-100 rounded-xl border border-neutral-100 p-1">
+              {filtered.map((contact) => {
+                const isSelected = selectedIds.includes(contact.id);
+                const initials = contactInitials(contact.name);
+
+                return (
                   <div
-                    className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
-                      isSelected
-                        ? 'border-brand-primary bg-brand-primary text-white'
-                        : 'border-neutral-300 bg-white'
-                    }`}
+                    key={contact.id}
+                    onClick={() => toggle(contact.id)}
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 transition-colors hover:bg-neutral-50"
                   >
-                    {isSelected ? <Check className="h-3.5 w-3.5" /> : null}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-brand-primary"
+                        style={{ backgroundColor: contact.color || '#F3E8FF' }}
+                      >
+                        {initials}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-neutral-900">{contact.name}</p>
+                        <p className="truncate text-[11px] font-normal text-neutral-500">{contact.profession}</p>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
+                        isSelected
+                          ? 'border-brand-primary bg-brand-primary text-white'
+                          : 'border-neutral-300 bg-white'
+                      }`}
+                    >
+                      {isSelected ? <Check className="h-3.5 w-3.5" /> : null}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 pt-2">
+        <div className="grid grid-cols-2 gap-3 border-t border-neutral-100 bg-white px-4 py-4 sm:px-6">
           <button
             type="button"
             onClick={onClose}
-            className="h-10 flex-1 rounded-full border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-700 transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
           >
             Cancelar
           </button>
@@ -330,7 +332,7 @@ export default function CreateGroupModal({
             type="button"
             disabled={!groupName.trim() || selectedIds.length < 1}
             onClick={handleCreate}
-            className="h-10 flex-1 rounded-full bg-brand-primary text-xs font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-11 rounded-xl bg-brand-primary px-3 text-sm font-semibold text-white transition-colors enabled:hover:bg-brand-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:bg-brand-primary/15 disabled:text-neutral-600"
           >
             Crear grupo
           </button>

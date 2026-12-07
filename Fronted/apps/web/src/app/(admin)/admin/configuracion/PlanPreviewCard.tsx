@@ -18,12 +18,18 @@ export default function PlanPreviewCard({ plan, descuentoAnual }: PlanPreviewCar
 
       <div>
         <span className="plan-manage-price">
-          {plan.precioMensual === 0 ? 'Gratis' : formatCurrencyCOP(plan.precioMensual)}
+          {plan.billingMode === 'custom_quote'
+            ? 'Cotización'
+            : plan.precioMensual === 0
+              ? 'Gratis'
+              : formatCurrencyCOP(plan.precioMensual)}
         </span>
-        {plan.precioMensual > 0 && <span className="plan-manage-price-period"> / mes</span>}
+        {plan.precioMensual > 0 && plan.billingMode !== 'custom_quote' && (
+          <span className="plan-manage-price-period"> / mes</span>
+        )}
       </div>
 
-      {plan.precioMensual > 0 && (
+      {plan.precioMensual > 0 && plan.billingMode !== 'custom_quote' && (
         <span className="plan-preview-annual">
           {formatCurrencyCOP(plan.precioAnual)} / año{descuentoAnual > 0 ? ` · ahorra ${descuentoAnual}%` : ''}
         </span>

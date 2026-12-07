@@ -84,6 +84,17 @@ export function getSupabaseUrl(): string {
     return supabaseUrl;
 }
 
+export function createPhoneVerificationClient(): SupabaseClient {
+    return createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+            storageKey: 'buddy-phone-verification',
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+        },
+    });
+}
+
 export async function invokeAnonFunction(
     name: string,
     body: Record<string, unknown>,

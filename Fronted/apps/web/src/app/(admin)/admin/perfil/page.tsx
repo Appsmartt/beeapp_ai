@@ -1,5 +1,7 @@
 'use client';
 
+import { showNotice } from '@/components/AppDialogs';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import React, { useEffect, useState, useRef } from 'react';
 import { User, Mail, Shield, Phone, AlertCircle, Camera, Check, RotateCcw } from 'lucide-react';
 import { updateCurrentWebProfile } from '@beeapp/api-client';
@@ -45,14 +47,14 @@ export default function AdminProfilePage() {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) {
-      alert('El nombre no puede estar vacío.');
+      await showNotice('El nombre no puede estar vacío.');
       return;
     }
     if (!isEmailValid || !email.trim()) {
-      alert('Ingresa un correo electrónico válido.');
+      await showNotice('Ingresa un correo electrónico válido.');
       return;
     }
 
@@ -73,7 +75,7 @@ export default function AdminProfilePage() {
         setSavedNombre(nombre.trim());
         setSavedEmail(email.trim());
         setSavedPhotoUrl(photoUrl);
-        setSaveFeedback('¡Perfil actualizado con éxito!');
+        void showAdminSuccess('Tu perfil de administrador se actualizó correctamente.', 'Perfil actualizado');
       })
       .catch((error: unknown) => {
         setSaveFeedback(error instanceof Error ? error.message : 'No fue posible guardar el perfil.');

@@ -15,7 +15,11 @@ import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { colors } from '@beeapp/design-system';
-import { checkBillingStatus, type BillingCheckout } from '@beeapp/api-client';
+import {
+  checkBillingStatus,
+  simulateSandboxBillingPayment,
+  type BillingCheckout,
+} from '@beeapp/api-client';
 import {
   AlertCircle,
   Check,
@@ -26,6 +30,7 @@ import {
   QrCode,
   RefreshCw,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react-native';
 
@@ -81,6 +86,7 @@ export default function FactusPayModal({
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const [copiedField, setCopiedField] = useState<'key' | 'amount' | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [renewing, setRenewing] = useState(false);
   const [savingQr, setSavingQr] = useState(false);
   const [sharingQr, setSharingQr] = useState(false);
@@ -266,6 +272,28 @@ export default function FactusPayModal({
     }
   };
 
+  const handleSimulateSandbox = async () => {
+    if (!checkout || !checkout.sandbox || simulating || status === 'paid') return;
+    setSimulating(true);
+    setError('');
+    setFeedback('');
+    try {
+      const result = await simulateSandboxBillingPayment(checkout.reference);
+      if (result.status === 'paid' || result.activated) {
+        paidNotifiedRef.current = checkout.reference;
+        setStatus('paid');
+        setFeedback('¡Pago simulado aprobado! Tu plan ya quedó activo.');
+        await onPaid();
+      } else {
+        setFeedback('No fue posible completar la simulación del pago.');
+      }
+    } catch (simError) {
+      setError(simError instanceof Error ? simError.message : 'No se pudo simular el pago en Sandbox.');
+    } finally {
+      setSimulating(false);
+    }
+  };
+
   return (
     <Modal
       visible={Boolean(checkout)}
@@ -442,10 +470,33 @@ export default function FactusPayModal({
                   </View>
                 ) : null}
 
+                {checkout.sandbox && status === 'ready' && !expired ? (
+                  <View style={styles.sandboxSimCard}>
+                    <Text style={styles.sandboxSimDesc}>
+                      Modo pruebas (Sandbox): este QR corresponde al entorno de pruebas de Factus Pay. Puedes simular la aprobación aquí para activar el plan.
+                    </Text>
+                    <TouchableOpacity
+                      style={[styles.sandboxSimBtn, (simulating || verifying || renewing) && styles.btnDisabled]}
+                      disabled={simulating || verifying || renewing}
+                      onPress={() => void handleSimulateSandbox()}
+                      activeOpacity={0.85}
+                    >
+                      {simulating ? (
+                        <ActivityIndicator size="small" color={colors.neutral.white} />
+                      ) : (
+                        <Sparkles size={15} color={colors.neutral.white} />
+                      )}
+                      <Text style={styles.sandboxSimBtnText}>
+                        {simulating ? 'Simulando pago…' : 'Simular pago aprobado (Sandbox)'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+
                 <View style={styles.footerActions}>
                   <TouchableOpacity
-                    style={[styles.primaryBtn, (verifying || renewing) && styles.btnDisabled]}
-                    disabled={verifying || renewing}
+                    style={[styles.primaryBtn, (verifying || renewing || simulating) && styles.btnDisabled]}
+                    disabled={verifying || renewing || simulating}
                     onPress={() => void verifyNow(true)}
                     activeOpacity={0.85}
                   >
@@ -461,8 +512,8 @@ export default function FactusPayModal({
 
                   {expired || status === 'failed' ? (
                     <TouchableOpacity
-                      style={[styles.secondaryFullBtn, renewing && styles.btnDisabled]}
-                      disabled={renewing}
+                      style={[styles.secondaryFullBtn, (renewing || simulating) && styles.btnDisabled]}
+                      disabled={renewing || simulating}
                       onPress={() => void handleRenew()}
                       activeOpacity={0.8}
                     >
@@ -766,6 +817,35 @@ const styles = StyleSheet.create({
   },
   footerActions: {
     gap: 8,
+  },
+  sandboxSimCard: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+  },
+  sandboxSimDesc: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#92400E',
+    fontWeight: '600',
+  },
+  sandboxSimBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#D97706',
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+  },
+  sandboxSimBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.neutral.white,
   },
   primaryBtn: {
     flexDirection: 'row',

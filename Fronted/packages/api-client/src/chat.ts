@@ -93,6 +93,7 @@ export interface ChatApiConversationPermissions {
 }
 
 export interface ChatApiInboxConversation {
+  is_archived?: boolean;
   conversation_id: string;
   conversation_business_id?: string | null;
   conversation_type: 'direct' | 'group';
@@ -966,7 +967,7 @@ function toSharedInboxConversation(
     unread_count: conversation.unread_count || 0,
     is_pinned: Boolean(conversation.is_pinned),
     is_muted: !conversation.notifications_enabled,
-    is_archived: false,
+    is_archived: conversation.is_archived,
     is_protected: false,
     is_ai: false,
     direct_profile: otherParticipant?.user || null,
@@ -1735,6 +1736,16 @@ export async function updateChatConversationPinned(
   return {
     conversation: toSharedConversation(response.conversation),
   };
+}
+
+export function updateChatConversationArchived(
+  auth: AuthCredentials,
+  conversationId: string,
+  archived: boolean,
+): Promise<{ archived: boolean }> {
+  return api.patch(`${conversationPath(conversationId)}archive/`, { archived }, {
+    auth: requireBearerAuth(auth),
+  });
 }
 
 export async function updateChatConversationNotifications(

@@ -1,7 +1,9 @@
 package com.beeapp.mobile
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import com.beeapp.mobile.calls.BuddyCallEvents
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -17,6 +19,25 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+    BuddyCallEvents.receiveIntent(this, intent)
+    BuddyCallEvents.applyLockScreenFlags(this, BuddyCallEvents.showOnLockScreen)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    BuddyCallEvents.receiveIntent(this, intent)
+    BuddyCallEvents.applyLockScreenFlags(this, BuddyCallEvents.showOnLockScreen)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    BuddyCallEvents.mainVisible = true
+    BuddyCallEvents.applyLockScreenFlags(this, BuddyCallEvents.showOnLockScreen)
+  }
+
+  override fun onPause() {
+    BuddyCallEvents.mainVisible = false
+    super.onPause()
   }
 
   /**

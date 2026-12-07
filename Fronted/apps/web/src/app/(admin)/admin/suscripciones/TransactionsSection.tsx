@@ -8,6 +8,7 @@ import Pagination from '@/components/admin/Pagination';
 import SlidePanel from '@/components/admin/SlidePanel';
 import StatusBadge from '@/components/admin/StatusBadge';
 import PlanBadge from '@/components/admin/PlanBadge';
+import { showAdminSuccess } from '@/components/admin/AdminInfoDialog';
 import type { Transaction } from '@/lib/admin/types';
 import { toTransaction } from '@/lib/admin/mapRecords';
 import { formatCurrencyCOP, formatDate } from '@/lib/admin/format';
@@ -36,10 +37,11 @@ export default function TransactionsSection() {
   const [refunding, setRefunding] = useState(false);
 
   const loadRows = () => {
+    setError('');
     listAdminTransactions({ page: 1, pageSize: 100 })
       .then((result) => setRows(result.items.map(toTransaction)))
-      .catch((loadError: unknown) => {
-        setError(loadError instanceof Error ? loadError.message : 'No fue posible cargar las transacciones.');
+      .catch(() => {
+        setError('No se pudo cargar el historial de transacciones en este momento. Intenta recargar la página.');
       });
   };
 
@@ -179,6 +181,7 @@ export default function TransactionsSection() {
                         setSelected(null);
                         setRefundReason('');
                         loadRows();
+                        void showAdminSuccess('El reembolso se registró correctamente.', 'Reembolso aplicado');
                       })
                       .catch((refundError: unknown) => {
                         setError(refundError instanceof Error ? refundError.message : 'No se pudo marcar el reembolso.');

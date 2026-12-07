@@ -17,6 +17,7 @@ export {
     signOutSupabase,
     } from './supabase';
 export * from './accounts';
+export * from './phoneEnrollment';
 export * from './storage';
 export * from './statuses';
 export * from './notifications';
@@ -38,3 +39,5 @@ export * from './assistant';
 export * from './appSettings';
 export * from './billing';
 export * from './parityBackend';
+
+export * from './contactProfile';

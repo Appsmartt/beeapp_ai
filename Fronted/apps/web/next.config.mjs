@@ -19,7 +19,8 @@ const distDir = process.env.VERCEL === '1' || process.env.NODE_ENV === 'developm
 const nextConfig = {
     distDir,
     experimental: {
-        optimizePackageImports: ['lucide-react', '@beeapp/api-client'],
+        // The workspace API client already exposes its source through transpilePackages.
+        optimizePackageImports: ['lucide-react'],
     },
     transpilePackages: [
         '@beeapp/api-client',

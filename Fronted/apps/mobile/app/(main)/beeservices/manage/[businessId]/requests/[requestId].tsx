@@ -1527,7 +1527,7 @@ const finalPriceLabel = getCommercialRequestItemFinalPriceLabel(
 item,
 formatCop,
 );
-const itemProposals = timeline?.proposals.filter(
+const itemProposals = (timeline?.proposals ?? []).filter(
 (proposal) => proposal.commerce_request_item_id === item.id,
 ) || [];
 const isNegotiableUndefinedPriceProduct = (
@@ -2503,14 +2503,14 @@ pendingAction !== null ? styles.disabledButton : null,
 Historial y propuestas
 </Text>
 
-{timeline.proposals.filter(
+{(timeline.proposals ?? []).filter(
 (proposal) => !proposal.commerce_request_item_id,
 ).length > 0 ? (
 <View style={styles.timelineGroup}>
 <Text style={styles.timelineGroupTitle}>
 Propuestas
 </Text>
-{timeline.proposals.filter(
+{(timeline.proposals ?? []).filter(
 (proposal) => !proposal.commerce_request_item_id,
 ).map((proposal) => (
 <View key={proposal.id} style={styles.timelineCard}>
@@ -2558,12 +2558,12 @@ pendingAction !== null
 </View>
 ) : null}
 
-{timeline.events.length > 0 ? (
+{(timeline.events ?? []).length > 0 ? (
 <View style={styles.timelineGroup}>
 <Text style={styles.timelineGroupTitle}>
 Movimientos
 </Text>
-{timeline.events.map((event) => (
+{(timeline.events ?? []).map((event) => (
 <View key={event.id} style={styles.timelineCard}>
 <Text style={styles.timelineTitle}>
 {timelineEventLabel(event.event_type)}
@@ -2581,8 +2581,8 @@ Movimientos
 </View>
 ) : null}
 
-{timeline.proposals.length === 0
-&& timeline.events.length === 0 ? (
+{(timeline.proposals ?? []).length === 0
+&& (timeline.events ?? []).length === 0 ? (
 <Text style={styles.row}>
 Aún no hay movimientos registrados.
 </Text>

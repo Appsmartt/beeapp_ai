@@ -41,6 +41,14 @@ import {
   verifyAppLockPin,
   type AppLockMethod,
 } from '../../stores/appLockStore';
+import {
+  getIncomingCall,
+  subscribeIncomingCall,
+} from '../../stores/incomingCallStore';
+import {
+  getActiveCallCredentials,
+  subscribeActiveCall,
+} from '../../stores/activeCallStore';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const APP_LOCK_BACKGROUND_GRACE_MS = 60_000;
@@ -90,6 +98,24 @@ export default function AppLockScreen() {
 
   const [failureMessage, setFailureMessage] =
     useState('');
+
+  const [callInProgress, setCallInProgress] = useState(() => (
+    Boolean(getIncomingCall() || getActiveCallCredentials())
+  ));
+
+  useEffect(() => {
+    const syncCallState = () => {
+      setCallInProgress(
+        Boolean(getIncomingCall() || getActiveCallCredentials()),
+      );
+    };
+    const unsubIncoming = subscribeIncomingCall(syncCallState);
+    const unsubActive = subscribeActiveCall(syncCallState);
+    return () => {
+      unsubIncoming();
+      unsubActive();
+    };
+  }, []);
 
   const loadLockState = async (
     shouldLock: boolean,
@@ -288,6 +314,7 @@ export default function AppLockScreen() {
     !isLoading
     && locked
     && method !== null
+    && !callInProgress
   );
 
   if (!visible) {
